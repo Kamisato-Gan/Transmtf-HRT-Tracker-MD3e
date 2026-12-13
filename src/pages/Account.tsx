@@ -1,31 +1,63 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useCloudSync } from '../contexts/CloudSyncContext';
+import { useSecurityPassword } from '../contexts/SecurityPasswordContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import { useDialog } from '../contexts/DialogContext';
 import {
   User,
-  Smartphone,
-  LogOut,
-  Cloud,
-  ExternalLink,
   Key,
-  Lock,
   LogIn,
   UserPlus,
-  Link2,
 } from 'lucide-react';
 import apiClient from '../api/client';
 
 const Account: React.FC = () => {
   const { user, logout, isAuthenticated } = useAuth();
   const { isSyncing, lastSyncTime, syncError } = useCloudSync();
-  const { t } = useTranslation();
+  const { hasSecurityPassword } = useSecurityPassword();
+  const { t, lang } = useTranslation();
   const { showDialog } = useDialog();
   const navigate = useNavigate();
+  const isZh = lang === 'zh' || lang === 'zh-TW';
 
   const [avatarAvailable, setAvatarAvailable] = useState(true);
+  const [deviceCount, setDeviceCount] = useState<number | null>(null);
+  const [oidcBound, setOidcBound] = useState<boolean | null>(null);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setDeviceCount(null);
+      setOidcBound(null);
+      setUserEmail(null);
+      return;
+    }
+    let active = true;
+    apiClient.getSessions().then(res => {
+      if (active && res.success && res.data && Array.isArray(res.data.sessions)) {
+        setDeviceCount(res.data.sessions.length);
+      }
+    }).catch(() => {});
+    apiClient.getOIDCBindStatus().then(res => {
+      if (active && res.success && res.data) {
+        setOidcBound(!!res.data.bound);
+        if ((res.data as any).email) setUserEmail((res.data as any).email);
+      }
+    }).catch(() => {});
+    apiClient.getMe().then(res => {
+      if (active && res.success && res.data && (res.data as any).email) {
+        setUserEmail((res.data as any).email);
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [isAuthenticated]);
+
+  const formatSyncTimestamp = (d: Date): string => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  };
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [oldPassword, setOldPassword] = useState('');
@@ -115,38 +147,76 @@ const Account: React.FC = () => {
 
   if (!isAuthenticated) {
     return (
-      <div className="min-h-full px-4 py-6">
-        <div className="mx-auto w-full max-w-2xl">
-          <div className="rounded-2xl glass-card p-8 text-center">
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-pink-50 border border-pink-100">
-              <User className="text-pink-600" size={30} />
-            </div>
-            <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>{t('account.title') || 'Profile'}</h1>
-            <p className="mx-auto mt-3 max-w-lg text-sm" style={{ color: 'var(--text-secondary)' }}>
-              {t('auth.loginPrompt') || 'Login to use cloud sync features'}
-            </p>
-            <p className="mx-auto mt-1 max-w-lg text-sm" style={{ color: 'var(--text-secondary)' }}>
-              Transmtf HRT Tracker helps you sync treatment history, share records, and secure your personal data.
-            </p>
+      <div className="min-h-full px-4 py-5">
+        <div className="mx-auto w-full max-w-2xl space-y-4">
+          <h1 className="text-2xl font-bold tracking-tight px-0.5" style={{ color: 'var(--md-on-surface)' }}>
+            {isZh ? '账号与云同步' : (t('account.title') || 'Account & Cloud Sync')}
+          </h1>
 
-            <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-              <button
-                onClick={() => navigate('/login')}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-white transition"
-                style={{ background: 'var(--text-primary)' }}
-              >
-                <LogIn size={18} />
-                {t('auth.login') || 'Login'}
-              </button>
-              <button
-                onClick={() => navigate('/register')}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition"
-                style={{ borderColor: 'var(--border-primary)', background: 'var(--bg-card)', color: 'var(--text-secondary)' }}
-              >
-                <UserPlus size={18} />
-                {t('auth.register') || 'Register'}
-              </button>
+          {/* Logged-out Hero Card */}
+          <div
+            className="rounded-[28px] p-5 flex items-center gap-4"
+            style={{
+              background: 'var(--md-primary-container)',
+              color: 'var(--md-on-primary-container)',
+            }}
+          >
+            <div
+              className="flex h-14 w-14 items-center justify-center rounded-full shrink-0"
+              style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
+            >
+              <User size={26} />
             </div>
+            <div className="flex-1 min-w-0">
+              <h2 className="text-lg font-bold truncate">
+                {isZh ? '未登录账号' : 'Not Signed In'}
+              </h2>
+              <p className="text-xs opacity-85 mt-0.5 leading-snug">
+                {t('auth.loginPrompt') || '登录后可开启端到端加密云端同步与多设备管理'}
+              </p>
+            </div>
+          </div>
+
+          {/* Local Sync Status Card */}
+          <div className="rounded-[24px] p-4 space-y-2.5" style={{ background: 'var(--md-surface-container-low)' }}>
+            <h3 className="text-[15px] font-bold" style={{ color: 'var(--md-on-surface)' }}>
+              {isZh ? '云端同步' : (t('account.cloudSync') || 'Cloud Sync')}
+            </h3>
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span style={{ color: 'var(--md-on-surface-variant)' }}>{isZh ? '状态:' : 'Status:'}</span>
+                <span className="font-bold" style={{ color: 'var(--md-on-surface)' }}>
+                  {isZh ? '仅本地存储' : 'Local Only'}
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed pt-1" style={{ color: 'var(--md-on-surface-variant)' }}>
+                {isZh
+                  ? '当前所有用药与化验记录均安全保存在当前浏览器的本地存储中。'
+                  : 'All dosage and lab records are currently stored locally in your browser.'}
+              </p>
+            </div>
+          </div>
+
+          {/* Sign In / Register Actions */}
+          <div className="rounded-[24px] p-3.5 grid grid-cols-2 gap-2.5" style={{ background: 'var(--md-surface-container-low)' }}>
+            <button
+              type="button"
+              onClick={() => navigate('/login')}
+              className="h-11 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition active:scale-95"
+              style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
+            >
+              <LogIn size={15} />
+              <span>{t('auth.login') || '登录'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/register')}
+              className="h-11 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition active:scale-95"
+              style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}
+            >
+              <UserPlus size={15} />
+              <span>{t('auth.register') || '注册'}</span>
+            </button>
           </div>
         </div>
       </div>
@@ -154,19 +224,32 @@ const Account: React.FC = () => {
   }
 
   return (
-    <div className="min-h-full px-4 py-6">
-      <div className="mx-auto w-full max-w-2xl space-y-6">
-        <div className="rounded-2xl glass-card p-6 shadow-sm">
+    <div className="min-h-full px-4 py-5">
+      <div className="mx-auto w-full max-w-2xl space-y-4">
+        <h1 className="text-2xl font-bold tracking-tight px-0.5" style={{ color: 'var(--md-on-surface)' }}>
+          {isZh ? '账号与云同步' : (t('account.title') || 'Account & Cloud Sync')}
+        </h1>
+
+        {/* Profile Hero Card (MD3 Primary Container) */}
+        <div
+          className="rounded-[28px] p-5"
+          style={{
+            background: 'var(--md-primary-container)',
+            color: 'var(--md-on-primary-container)',
+          }}
+        >
           <div className="flex items-center gap-4">
             <button
               type="button"
               onClick={handleAvatarClick}
-              className="relative"
+              className="relative shrink-0"
               aria-label={t('account.avatarManage') || 'Avatar'}
             >
-              <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full bg-pink-100">
+              <div
+                className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-full"
+                style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
+              >
                 {user?.avatarUrl ? (
-                  // OIDC provider avatar URL
                   <img
                     src={user.avatarUrl}
                     alt="Avatar"
@@ -182,129 +265,119 @@ const Account: React.FC = () => {
                       onLoad={() => setAvatarAvailable(true)}
                       onError={() => setAvatarAvailable(false)}
                     />
-                    <User size={32} className={`text-pink-600 ${avatarAvailable ? 'hidden' : ''}`} />
+                    <User size={26} className={avatarAvailable ? 'hidden' : ''} />
                   </>
                 ) : (
-                  <User size={32} className="text-pink-600" />
+                  <User size={26} />
                 )}
               </div>
             </button>
-            <div className="flex-1">
-              <h2 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>{user?.displayName || user?.username}</h2>
-              {user?.displayName && user?.username !== user?.displayName && (
-                <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>@{user.username}</p>
+            <div className="flex-1 min-w-0">
+              <h2 className="text-lg font-bold truncate">{user?.displayName || user?.username}</h2>
+              {(userEmail || user?.username) && (
+                <p className="text-xs opacity-90 truncate underline underline-offset-2">
+                  {userEmail || `@${user?.username}`}
+                </p>
               )}
-              <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{t('account.member') || 'Transmtf HRT Tracker Member'}</p>
-              <p className="mt-1 text-xs" style={{ color: 'var(--text-tertiary)' }}>
-                {t('account.avatarOAuthOnly') || 'Avatar is synced automatically via third-party login and cannot be uploaded here.'}{' '}
-                <a
-                  href="https://www.transmtf.com/profile"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-0.5 text-pink-500 underline hover:text-pink-600"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  transmtf.com/profile
-                  <ExternalLink size={10} className="inline" />
-                </a>
+              <p className="text-xs opacity-80 mt-0.5">
+                {isZh ? 'Transmtf HRT Tracker 用户' : (t('account.member') || 'Transmtf HRT Tracker User')}
               </p>
             </div>
           </div>
         </div>
 
-        <div className="rounded-2xl glass-card p-6 shadow-sm">
-          <div className="mb-4 flex items-center gap-3">
-            <Cloud size={20} className="text-blue-500" />
-            <h3 className="font-bold" style={{ color: 'var(--text-primary)' }}>{t('account.cloudSync') || 'Cloud Sync'}</h3>
-          </div>
+        {/* Cloud Sync Card */}
+        <div className="rounded-[24px] p-4 space-y-2.5" style={{ background: 'var(--md-surface-container-low)' }}>
+          <h3 className="text-[16px] font-bold" style={{ color: 'var(--md-on-surface)' }}>
+            {isZh ? '云端同步' : (t('account.cloudSync') || 'Cloud Sync')}
+          </h3>
 
-          <div className="space-y-2 text-sm">
+          <div className="space-y-2 text-[13px]">
             <div className="flex items-center justify-between">
-              <span style={{ color: 'var(--text-secondary)' }}>{t('account.status') || 'Status'}:</span>
-              <span className={`font-medium ${isSyncing ? 'text-blue-600' : 'text-green-600'}`}>
-                {isSyncing ? (t('account.syncing') || 'Syncing...') : (t('account.synced') || 'Synced')}
+              <span style={{ color: 'var(--md-on-surface)' }}>{isZh ? '状态:' : `${t('account.status') || 'Status'}:`}</span>
+              <span className="font-medium" style={{ color: isSyncing ? 'var(--md-primary)' : 'var(--md-on-surface)' }}>
+                {isSyncing ? (t('account.syncing') || '同步中...') : (t('account.synced') || '已同步')}
               </span>
             </div>
-            {lastSyncTime && (
-              <div className="flex items-center justify-between">
-                <span style={{ color: 'var(--text-secondary)' }}>{t('account.lastSync') || 'Last Sync'}:</span>
-                <span style={{ color: 'var(--text-primary)' }}>{new Date(lastSyncTime).toLocaleString()}</span>
-              </div>
-            )}
-            {syncError && (
-              <div className="mt-2 text-xs text-red-600">{syncError}</div>
-            )}
-            <div className="mt-2 border-t pt-2 text-xs" style={{ borderColor: 'var(--border-primary)', color: 'var(--text-tertiary)' }}>
-              {t('account.autoSyncNote') || 'Local changes upload in real time; cloud data is pulled every 3 seconds'}
+            <div className="flex items-center justify-between">
+              <span style={{ color: 'var(--md-on-surface)' }}>{isZh ? '上次同步:' : `${t('account.lastSync') || 'Last Sync'}:`}</span>
+              <span className="font-mono font-medium" style={{ color: 'var(--md-on-surface)' }}>
+                {lastSyncTime ? formatSyncTimestamp(new Date(lastSyncTime)) : '--'}
+              </span>
             </div>
+            {syncError && (
+              <div className="mt-1 text-xs" style={{ color: 'var(--md-error)' }}>{syncError}</div>
+            )}
           </div>
         </div>
 
-        <div className="space-y-2">
-          <h3 className="px-2 text-xs font-medium uppercase tracking-wider" style={{ color: 'var(--md-on-surface-variant)' }}>
-            {t('account.management') || 'Management'}
-          </h3>
-          <div className="md-segmented-list">
-            <Link to="/account/devices" className="md-segmented-row flex items-center gap-3.5 px-4 py-3.5">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}>
-                <Smartphone size={18} />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-[15px] font-medium" style={{ color: 'var(--md-on-surface)' }}>{t('account.devices') || 'Devices'}</p>
-                <p className="text-xs truncate" style={{ color: 'var(--md-on-surface-variant)' }}>{t('account.devicesDesc') || 'Manage logged in devices'}</p>
-              </div>
-            </Link>
+        {/* Account Management Card */}
+        <div className="rounded-[24px] p-3 space-y-2" style={{ background: 'var(--md-surface-container-low)' }}>
+          <Link
+            to="/account/security"
+            className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-[18px] transition active:scale-[0.985]"
+            style={{ background: 'var(--md-surface-container-lowest)' }}
+          >
+            <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+              {isZh ? '安全密码 (PIN) 保护' : (t('account.securityPassword') || 'Security PIN')}
+            </span>
+            <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+              {hasSecurityPassword ? (isZh ? '已启用' : 'Enabled') : (isZh ? '去设置' : 'Set up')} ›
+            </span>
+          </Link>
 
-            <Link to="/account/security" className="md-segmented-row flex items-center gap-3.5 px-4 py-3.5">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}>
-                <Lock size={18} />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-[15px] font-medium" style={{ color: 'var(--md-on-surface)' }}>{t('account.securityPassword') || 'Security Password'}</p>
-                <p className="text-xs truncate" style={{ color: 'var(--md-on-surface-variant)' }}>{t('account.securityPasswordDesc') || 'Manage 6-digit PIN for data encryption'}</p>
-              </div>
-            </Link>
+          <Link
+            to="/account/devices"
+            className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-[18px] transition active:scale-[0.985]"
+            style={{ background: 'var(--md-surface-container-lowest)' }}
+          >
+            <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+              {isZh ? '设备管理' : (t('account.devices') || 'Devices')}
+            </span>
+            <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+              {deviceCount !== null ? (isZh ? `${deviceCount} 台设备` : `${deviceCount} devices`) : (isZh ? '管理' : 'Manage')} ›
+            </span>
+          </Link>
 
-            <Link to="/account/oidc" className="md-segmented-row flex items-center gap-3.5 px-4 py-3.5">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}>
-                <Link2 size={18} />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-[15px] font-medium" style={{ color: 'var(--md-on-surface)' }}>{t('account.oidc') || 'Transmtf Login'}</p>
-                <p className="text-xs truncate" style={{ color: 'var(--md-on-surface-variant)' }}>{t('account.oidcDesc') || 'Manage Transmtf identity and password'}</p>
-              </div>
-            </Link>
+          <Link
+            to="/account/oidc"
+            className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-[18px] transition active:scale-[0.985]"
+            style={{ background: 'var(--md-surface-container-lowest)' }}
+          >
+            <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+              {isZh ? 'Transmtf 登录' : (t('account.oidc') || 'Transmtf Login')}
+            </span>
+            <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+              {oidcBound === false ? (isZh ? '去绑定' : 'Bind') : (isZh ? '已登录' : 'Connected')} ›
+            </span>
+          </Link>
 
-            <button
-              onClick={() => setShowPasswordModal(true)}
-              className="md-segmented-row flex w-full items-center gap-3.5 px-4 py-3.5 text-left"
-            >
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}>
-                <Key size={18} />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-[15px] font-medium" style={{ color: 'var(--md-on-surface)' }}>{t('account.changePassword') || 'Change Password'}</p>
-                <p className="text-xs truncate" style={{ color: 'var(--md-on-surface-variant)' }}>{t('account.changePasswordDesc') || 'Update your login password'}</p>
-              </div>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowPasswordModal(true)}
+            className="flex w-full items-center justify-between gap-3 px-4 py-3.5 rounded-[18px] text-left transition active:scale-[0.985]"
+            style={{ background: 'var(--md-surface-container-lowest)' }}
+          >
+            <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+              {isZh ? '修改密码' : (t('account.changePassword') || 'Change Password')}
+            </span>
+            <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+              {isZh ? '修改' : 'Edit'} ›
+            </span>
+          </button>
         </div>
 
+        {/* Logout Pill Button (Error Container matching mockup) */}
         <button
+          type="button"
           onClick={handleLogout}
-          className="flex w-full items-center justify-center gap-2 rounded-full border px-4 h-12 font-medium transition hover:opacity-90 active:scale-[0.98]"
+          className="flex w-full items-center justify-center gap-2 rounded-full h-11 text-sm font-bold transition active:scale-[0.98]"
           style={{
-            borderColor: 'var(--md-outline-variant)',
-            color: 'var(--md-error)',
-            background: 'transparent',
+            background: 'var(--md-error-container)',
+            color: 'var(--md-on-error-container)',
           }}
         >
-          <LogOut size={18} />
-          {t('account.logout') || 'Logout'}
+          <span>{isZh ? '退出当前账号' : (t('account.logout') || 'Logout')}</span>
         </button>
       </div>
 

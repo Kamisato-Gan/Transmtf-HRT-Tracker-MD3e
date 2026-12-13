@@ -1,5 +1,4 @@
 import React from 'react';
-import { Check } from 'lucide-react';
 import { useTheme, THEME_PRESETS, THEME_COLOR_IDS, ThemeColorId } from '../../contexts/ThemeContext';
 import { useTranslation } from '../../contexts/LanguageContext';
 
@@ -8,7 +7,7 @@ const ThemePicker: React.FC = () => {
   const { t } = useTranslation();
 
   return (
-    <div className="flex flex-wrap gap-3">
+    <div className="flex flex-wrap items-center gap-3 px-0.5">
       {THEME_COLOR_IDS.map((id: ThemeColorId) => {
         const preset = THEME_PRESETS[id];
         const isActive = themeColor === id;
@@ -18,36 +17,15 @@ const ThemePicker: React.FC = () => {
             key={id}
             type="button"
             onClick={() => setThemeColor(id)}
-            className="flex flex-col items-center gap-1.5 group"
+            title={t(`theme.${id}`)}
             aria-label={t(`theme.${id}`)}
             aria-pressed={isActive}
-          >
-            <div
-              className={`
-                w-10 h-10 rounded-full flex items-center justify-center
-                transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)]
-                ${isActive ? 'scale-105' : 'hover:scale-105'}
-              `}
-              style={{
-                background: preset.md3.light.primary,
-                boxShadow: isActive
-                  ? '0 0 0 2px var(--md-surface-container-low), 0 0 0 4px var(--md-on-surface)'
-                  : undefined,
-              }}
-            >
-              {isActive && (
-                <Check size={18} className="text-white" strokeWidth={2.75} />
-              )}
-            </div>
-            <span
-              className="text-[11px] font-medium transition-colors"
-              style={{
-                color: isActive ? 'var(--md-on-surface)' : 'var(--md-on-surface-variant)',
-              }}
-            >
-              {t(`theme.${id}`)}
-            </span>
-          </button>
+            className="w-9 h-9 rounded-full transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:scale-105 active:scale-95"
+            style={{
+              background: preset.colors[500],
+              border: isActive ? '2.5px solid var(--md-on-surface)' : '1px solid transparent',
+            }}
+          />
         );
       })}
     </div>

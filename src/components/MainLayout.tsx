@@ -161,11 +161,11 @@ const MainLayout: React.FC = () => {
     };
 
     return (
-        <div className="h-screen w-full overflow-x-hidden flex flex-col select-none font-sans"
+        <div className="h-[100dvh] min-h-screen w-full overflow-x-hidden flex flex-col select-none font-sans"
             style={{ background: 'var(--md-surface)', color: 'var(--md-on-surface)', overscrollBehaviorX: 'none' }}>
 
-            {/* ── Desktop top bar (MD3 Surface Container) ── */}
-            <header className="hidden md:flex shrink-0 items-center justify-between gap-3 px-4 lg:px-6 h-16 sticky top-0 z-20 border-b"
+            {/* ── Desktop top bar (lg: 1024px+ so desktop Chrome resized to phone/portrait aspect ratio renders mobile UI) ── */}
+            <header className="hidden lg:flex shrink-0 items-center justify-between gap-3 px-6 h-16 sticky top-0 z-20 border-b"
                 style={{
                     background: 'var(--md-surface-container)',
                     borderColor: 'var(--md-outline-variant)',
@@ -268,26 +268,13 @@ const MainLayout: React.FC = () => {
                         onEditLabResult: handleEditLabResult,
                         onClearLabResults: handleClearLabResults,
                     }} />
-                    {/* bottom padding so content isn't hidden behind mobile nav + FAB */}
-                    <div className="h-36 md:h-6" />
+                    {/* bottom padding so content isn't hidden behind mobile nav */}
+                    <div className="h-24 lg:h-6" />
                 </div>
             </main>
 
-            {/* ── Mobile Extended FAB (Thumb-zone primary action) ── */}
-            {(currentView === 'home' || currentView === 'history' || currentView === 'lab') && (
-                <button
-                    type="button"
-                    onClick={currentView === 'lab' ? handleAddLabResult : handleAddEvent}
-                    className="fixed right-4 z-30 md:hidden md-fab h-14 px-5 flex items-center gap-2.5 text-sm font-medium"
-                    style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 92px)' }}
-                >
-                    <Plus size={20} strokeWidth={2.25} />
-                    <span>{currentView === 'lab' ? (t('lab.add_title') || t('btn.add')) : t('btn.add')}</span>
-                </button>
-            )}
-
-            {/* ── Mobile bottom nav — MD3 Navigation Bar ── */}
-            <nav aria-label={t('nav.aria_mobile')} className="fixed bottom-0 left-0 right-0 z-40 md:hidden border-t"
+            {/* ── Mobile bottom nav — MD3 Navigation Bar (shown below lg: 1024px) ── */}
+            <nav aria-label={t('nav.aria_mobile')} className="fixed bottom-0 left-0 right-0 z-40 lg:hidden border-t"
                 style={{
                     background: 'var(--md-surface-container)',
                     borderColor: 'var(--md-outline-variant)',

@@ -1,10 +1,25 @@
-import React, { useMemo, useState, useRef, useLayoutEffect } from 'react';
-import { Activity, Info, Share2, Syringe, Pill, Droplet, Sticker } from 'lucide-react';
+import React, { useMemo, useState, useRef, useLayoutEffect, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Check, Plus } from 'lucide-react';
+import { v4 as uuidv4 } from 'uuid';
 import { useTranslation } from '../contexts/LanguageContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { useAuth } from '../contexts/AuthContext';
+import { useCloudSync } from '../contexts/CloudSyncContext';
+import { useAppData } from '../contexts/AppDataContext';
 import ResultChart from '../components/ResultChart';
 import ShareImageModal from '../components/ShareImageModal';
-import { formatTime } from '../utils/helpers';
+import QuickDoseSetupModal from '../components/QuickDoseSetupModal';
+import { formatDate, getRouteIcon } from '../utils/helpers';
+import { getAllGelProducts } from '../utils/doseForm';
+import { prefillWeightKG } from '../utils/weight';
+import {
+  QuickDosePreset,
+  readQuickDosePresets,
+  writeQuickDosePresets,
+  formatPresetDoseText,
+  formatIntervalLabel,
+} from '../utils/quickDosePresets';
 import { DoseEvent, SimulationResult, LabResult, Route, Ester, ExtraKey, SL_TIER_ORDER, interpolateConcentration_E2, interpolateCompoundConcentration, isAntiandrogen, pickPrimaryAntiandrogen, ANTIANDROGENS, formatAntiandrogenConc, convertToPgMl, PERSONAL_E2_CEILING_PGML } from '../../logic';
 
 /** Convert hex color string to "r,g,b" for use in rgba() */
@@ -208,9 +223,28 @@ const OverviewView: React.FC<OverviewViewProps> = ({
   onAddEvent,
   onEditEvent,
 }) => {
+  const navigate = useNavigate();
   const { t, lang } = useTranslation();
-  const { isDark, colors } = useTheme();
+  const { isDark } = useTheme();
+  const { isAuthenticated } = useAuth();
+  const { isSyncing, syncError } = useCloudSync();
+  const { setEvents, gelProducts } = useAppData();
   const [shareImageOpen, setShareImageOpen] = useState(false);
+  const [quickSetupOpen, setQuickSetupOpen] = useState(false);
+  const [quickPresets, setQuickPresets] = useState<QuickDosePreset[]>(() => readQuickDosePresets(events));
+  const [justLoggedId, setJustLoggedId] = useState<string | null>(null);
+
+  // Seed quick presets once if user had none stored when events finish loading
+  useEffect(() => {
+    if (localStorage.getItem('hrt-quick-dose-presets') === null && events.length > 0 && quickPresets.length === 0) {
+      setQuickPresets(readQuickDosePresets(events));
+    }
+  }, [events, quickPresets.length]);
+
+  const handleUpdateQuickPresets = (next: QuickDosePreset[]) => {
+    setQuickPresets(next);
+    writeQuickDosePresets(next);
+  };
   const h = currentTime.getTime() / 3600000;
 
   const hasPersonalModel = !!simCI && simCI.e2Adjusted.length > 0;
@@ -406,7 +440,7 @@ const OverviewView: React.FC<OverviewViewProps> = ({
   // matching the precision the dose editor persists (DoseFormModal uses toFixed(3)).
   const formatDoseMG = (mg: number): string => `${parseFloat(mg.toFixed(3))}`;
 
-  const formatHeadlineE2 = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(1));
+  const formatHeadlineE2 = (v: number) => v.toFixed(1);
   // Format an anti-androgen value for the headline, auto-scaling ng/mL → µg/mL.
   const formatHeadlineAA = (ngml: number, spec: typeof primaryAASpec) => {
     if (!spec) return { value: '--', unit: 'ng/mL' };
@@ -415,391 +449,307 @@ const OverviewView: React.FC<OverviewViewProps> = ({
     return { value: text, unit };
   };
 
+  const isZh = lang === 'zh' || lang === 'zh-TW';
+  const allGels = useMemo(() => getAllGelProducts(gelProducts), [gelProducts]);
+
+  const handleQuickLogPreset = (preset: QuickDosePreset) => {
+    const newEvent: DoseEvent = {
+      id: uuidv4(),
+      timeH: Date.now() / 3600000,
+      route: preset.route,
+      ester: preset.ester,
+      doseMG: preset.doseMG,
+      weightKG: preset.weightKG ?? prefillWeightKG(events),
+      extras: { ...(preset.extras || {}) },
+    };
+    setEvents(prev => [...prev, newEvent]);
+    setJustLoggedId(preset.id);
+    setTimeout(() => {
+      setJustLoggedId(curr => (curr === preset.id ? null : curr));
+    }, 1800);
+  };
+
+  const findLastMatchingDose = (preset: QuickDosePreset): DoseEvent | null => {
+    let best: DoseEvent | null = null;
+    for (const ev of events) {
+      if (ev.route === preset.route && ev.ester === preset.ester) {
+        if (!best || ev.timeH > best.timeH) best = ev;
+      }
+    }
+    return best;
+  };
+
+  const weekdayLabel = useMemo(() => {
+    try {
+      const locale = lang === 'zh' ? 'zh-CN' : lang === 'zh-TW' ? 'zh-TW' : lang === 'ja' ? 'ja-JP' : 'en-US';
+      return currentTime.toLocaleDateString(locale, { weekday: 'short' });
+    } catch {
+      return '';
+    }
+  }, [currentTime, lang]);
+
+  const aaLabel = primaryAA ?? 'CPA';
+  const aaHeadline = formatHeadlineAA(currentAA, primaryAASpec);
+
+  // Sync status capsule next to "HRT Tracker"
+  const syncBadge = useMemo(() => {
+    if (!isAuthenticated) {
+      return {
+        label: isZh ? '未同步 · 本地' : 'Local Only',
+        bg: 'var(--md-surface-container-high)',
+        fg: 'var(--md-on-surface-variant)',
+        pulse: false,
+      };
+    }
+    if (syncError) {
+      return {
+        label: isZh ? '同步异常' : 'Sync Error',
+        bg: 'var(--md-error-container)',
+        fg: 'var(--md-on-error-container)',
+        pulse: false,
+      };
+    }
+    if (isSyncing) {
+      return {
+        label: t('account.syncing') || (isZh ? '同步中…' : 'Syncing…'),
+        bg: 'var(--md-tertiary-container)',
+        fg: 'var(--md-on-tertiary-container)',
+        pulse: true,
+      };
+    }
+    return {
+      label: t('account.synced') || (isZh ? '已同步' : 'Synced'),
+      bg: 'var(--md-tertiary-container)',
+      fg: 'var(--md-on-tertiary-container)',
+      pulse: false,
+    };
+  }, [isAuthenticated, syncError, isSyncing, isZh, t]);
+
   return (
     <>
-      <header className="relative overflow-x-hidden px-4 md:px-8 pt-4 md:pt-6 pb-3 md:pb-4">
-        {/* Hero + side cards. Phones stack everything; tablets (md) keep the
-            hero full-width and lay the three side cards out in one row;
-            from lg the side cards move into a right-hand column that
-            matches the hero's height. */}
-        <div className="grid lg:grid-cols-3 gap-3 md:gap-4 lg:items-stretch">
-          {/* Main level card — MD3 Expressive Primary Container Hero */}
-          <div className="lg:col-span-2 rounded-[28px] px-5 md:px-6 py-5 md:py-6 relative overflow-hidden"
+      <header className="relative overflow-x-hidden px-4 lg:px-8 pt-4 lg:pt-6 pb-3 space-y-3.5 max-w-5xl mx-auto">
+        {/* Top App Bar (Mobile & Portrait Windows < 1024px) */}
+        <div className="flex lg:hidden items-center justify-between gap-2 px-0.5">
+          <div>
+            <h1 className="text-[22px] font-bold tracking-tight leading-tight" style={{ color: 'var(--md-on-surface)' }}>
+              HRT Tracker
+            </h1>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--md-on-surface-variant)' }}>
+              {formatDate(currentTime, lang)} {weekdayLabel}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate(isAuthenticated ? '/profile' : '/login')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold shrink-0 transition active:scale-95"
+            style={{
+              background: syncBadge.bg,
+              color: syncBadge.fg,
+            }}
+          >
+            {syncBadge.pulse && (
+              <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: syncBadge.fg }} />
+            )}
+            <span>{syncBadge.label}</span>
+          </button>
+        </div>
+
+        {/* Desktop 2-column / Mobile stacked: Hero + Quick Dose */}
+        <div className="grid lg:grid-cols-5 gap-3.5 items-stretch">
+          {/* Hero E2 Concentration Card (MD3 Primary Container) */}
+          <div
+            className="lg:col-span-3 rounded-[28px] p-5 flex flex-col justify-between gap-3"
             style={{
               background: 'var(--md-primary-container)',
               color: 'var(--md-on-primary-container)',
-            }}>
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <div className="inline-flex min-w-0 items-center gap-2 whitespace-nowrap text-xs md:text-sm font-medium"
-                style={{ color: 'var(--md-on-primary-container)' }}>
-                <Activity size={16} className="shrink-0 opacity-80" />
-                <span className="truncate">{t('status.estimate')}</span>
-                {hasPersonalModel && (
-                  <span className="shrink-0 text-[11px] font-bold opacity-85">
-                    · {t('chart.personal_model')}
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-medium" style={{ color: 'var(--md-on-primary-container)' }}>
+                {t('status.estimate')}
+              </span>
+              {hasPersonalModel && (
+                <span className="text-[11px] font-bold opacity-85">
+                  {t('chart.personal_model')}
+                  {currentCI ? ` · 95% CI ${currentCI.lo.toFixed(0)}–${currentCI.hi.toFixed(0)}` : ''}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-baseline gap-2">
+              {currentLevel > 0 ? (
+                <>
+                  <span className="text-[44px] lg:text-[52px] font-bold font-mono leading-none tracking-tight">
+                    {personalCapped && <span className="opacity-70">≥</span>}
+                    {formatHeadlineE2(currentLevel)}
                   </span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setShareImageOpen(true)}
-                aria-label="Share as Image"
-                className="shrink-0 w-10 h-10 rounded-full flex items-center justify-center transition-all active:scale-95"
+                  <span className="text-base font-medium opacity-85">pg/mL</span>
+                </>
+              ) : (
+                <>
+                  <span className="text-[44px] lg:text-[52px] font-bold font-mono leading-none tracking-tight opacity-60">
+                    --
+                  </span>
+                  <span className="text-base font-medium opacity-70">pg/mL</span>
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {currentStatus ? (
+                <span
+                  className="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-medium"
+                  style={{
+                    background: 'var(--md-surface-container-lowest)',
+                    color: 'var(--md-on-surface)',
+                  }}
+                >
+                  {t(currentStatus.label)}
+                </span>
+              ) : (
+                <span
+                  className="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-medium"
+                  style={{
+                    background: 'var(--md-surface-container-lowest)',
+                    color: 'var(--md-on-surface-variant)',
+                  }}
+                >
+                  {t('timeline.empty')}
+                </span>
+              )}
+
+              <span
+                className="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-medium"
                 style={{
-                  background: 'var(--md-surface-container-lowest)',
-                  color: 'var(--md-on-surface)',
+                  background: 'var(--md-tertiary-container)',
+                  color: 'var(--md-on-tertiary-container)',
                 }}
               >
-                <Share2 size={18} aria-hidden="true" />
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              {/* E2 Display */}
-              <div className="space-y-1">
-                <div className="text-[11px] md:text-xs font-bold uppercase tracking-wider opacity-80"
-                  style={{ color: 'var(--md-on-primary-container)' }}>
-                  E2
-                </div>
-                <div className="flex items-end gap-2">
-                  {currentLevel > 0 ? (
-                    <>
-                      <span className="text-4xl md:text-5xl font-bold font-mono tracking-tight"
-                        style={{ color: 'var(--md-on-primary-container)' }}>
-                        {personalCapped && <span className="opacity-70">≥ </span>}
-                        {formatHeadlineE2(currentLevel)}
-                      </span>
-                      <span className="text-sm md:text-base font-medium mb-1 opacity-80"
-                        style={{ color: 'var(--md-on-primary-container)' }}>pg/mL</span>
-                    </>
-                  ) : (
-                    <span className="text-4xl md:text-5xl font-bold tracking-tight opacity-50"
-                      style={{ color: 'var(--md-on-primary-container)' }}>
-                      --
-                    </span>
-                  )}
-                </div>
-                {currentCI && (
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0 mt-0.5">
-                    <span className="text-[9px] font-bold uppercase tracking-wide whitespace-nowrap"
-                      style={{ color: 'var(--accent-300)' }}>95% CI</span>
-                    <span className="text-[11px] font-semibold whitespace-nowrap"
-                      style={{ color: 'var(--accent-400)' }}>
-                      {currentCI.lo.toFixed(0)} – {currentCI.hi.toFixed(0)}
-                      <span className="text-[9px] font-normal ml-0.5" style={{ color: 'var(--accent-300)' }}>pg/mL</span>
-                    </span>
-                  </div>
-                )}
-                {currentCI68 && (
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0 mt-0.5">
-                    <span className="text-[9px] font-bold uppercase tracking-wide whitespace-nowrap"
-                      style={{ color: 'var(--accent-300)' }}>{t('chart.ci68_band')}</span>
-                    <span className="text-[11px] font-semibold whitespace-nowrap"
-                      style={{ color: 'var(--accent-400)' }}>
-                      {currentCI68.lo.toFixed(0)} – {currentCI68.hi.toFixed(0)}
-                      <span className="text-[9px] font-normal ml-0.5" style={{ color: 'var(--accent-300)' }}>pg/mL</span>
-                    </span>
-                  </div>
-                )}
-                {personalLevel !== null && (
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0 mt-0.5">
-                    <span className="text-[9px] font-bold uppercase tracking-wide whitespace-nowrap"
-                      style={{ color: 'var(--accent-300)' }}>
-                      {t('chart.personal_model')}
-                    </span>
-                    <span className="text-[10px] font-semibold whitespace-nowrap" style={{ color: 'var(--accent-500)' }}>
-                      {personalLevel.capped && '≥ '}{personalLevel.value.toFixed(1)} pg/mL
-                    </span>
-                  </div>
-                )}
-                {hasPersonalModel && rawLevel > 0 && (
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0 mt-0.5">
-                    <span className="text-[9px] font-bold uppercase tracking-wide whitespace-nowrap" style={{ color: 'var(--text-tertiary)' }}>Raw</span>
-                    <span className="text-[10px] font-semibold whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                      {rawLevel.toFixed(1)} pg/mL
-                    </span>
-                  </div>
-                )}
-                {!hasDoseHistory && baselineLevel !== null && (
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0 mt-0.5">
-                    <span className="text-[9px] font-bold text-teal-400 uppercase tracking-wide whitespace-nowrap">Baseline</span>
-                    <span className="text-[10px] font-semibold text-teal-500 whitespace-nowrap">
-                      {baselineLevel.toFixed(1)} pg/mL
-                    </span>
-                  </div>
-                )}
-                {hasDoseHistory && !hasPersonalModel && baselineE2PGmL != null && (
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0 mt-0.5">
-                    <span className="text-[9px] font-bold text-teal-400 uppercase tracking-wide whitespace-nowrap">Endogenous</span>
-                    <span className="text-[10px] font-semibold text-teal-500 whitespace-nowrap">
-                      {baselineE2PGmL.toFixed(1)} pg/mL
-                    </span>
-                  </div>
-                )}
-                {currentStatus && (
-                  <div className="flex items-center gap-1.5 mt-1.5 w-fit">
-                    <Info size={13} style={{ color: 'var(--md-on-primary-container)' }} className="opacity-80 shrink-0" />
-                    <span className="text-xs font-medium opacity-90" style={{ color: 'var(--md-on-primary-container)' }}>
-                      {t(currentStatus.label)}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* Anti-androgen Display (CPA / bicalutamide, auto-unit) */}
-              {(() => {
-                const aaLabel = primaryAA ?? 'CPA';
-                const aaColor = primaryAASpec?.color ?? (isDark ? '#c084fc' : '#9333ea');
-                const headline = formatHeadlineAA(currentAA, primaryAASpec);
-                const fmt = (v: number) => primaryAASpec
-                  ? formatAntiandrogenConc(v, primaryAASpec)
-                  : { value: v, unit: 'ng/mL' as const };
-                const fmtText = (v: number) => {
-                  const { value } = fmt(v);
-                  return value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2);
-                };
-                const noteKey = primaryAA === Ester.BICA ? 'chart.bica_note' : 'chart.cpa_note';
-                return (
-              <div className="space-y-1">
-                <div className="text-[10px] md:text-xs font-bold uppercase tracking-wider"
-                  style={{ color: aaColor }}>
-                  {aaLabel}
-                </div>
-                <div className="flex items-end gap-2">
-                  {currentAA > 0 ? (
-                    <>
-                      <span className="text-4xl md:text-5xl font-black tracking-tight"
-                        style={{ color: aaColor }}>
-                        {headline.value}
-                      </span>
-                      <span className="text-sm md:text-base font-bold mb-1"
-                        style={{ color: aaColor, opacity: 0.7 }}>{headline.unit}</span>
-                    </>
-                  ) : (
-                    <span className="text-4xl md:text-5xl font-black tracking-tight"
-                      style={{ color: 'var(--text-tertiary)' }}>
-                      --
-                    </span>
-                  )}
-                </div>
-                {hasPersonalAaModel && currentAA > 0 && (
-                  <>
-                    {currentAACI && (
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0 mt-0.5">
-                        <span className="text-[9px] font-bold uppercase tracking-wide whitespace-nowrap"
-                          style={{ color: aaColor, opacity: 0.8 }}>{t('chart.cpa_pop_range')}</span>
-                        <span className="text-[11px] font-semibold whitespace-nowrap"
-                          style={{ color: aaColor }}>
-                          {fmtText(currentAACI.lo)} – {fmtText(currentAACI.hi)}
-                          <span className="text-[9px] font-normal ml-0.5"
-                            style={{ color: aaColor, opacity: 0.8 }}>{fmt(currentAACI.hi).unit}</span>
-                        </span>
-                      </div>
-                    )}
-                    {primaryAASpec?.adherenceFromE2 && (
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0 mt-0.5">
-                        <span className="text-[9px] font-bold uppercase tracking-wide whitespace-nowrap"
-                          style={{ color: aaColor, opacity: 0.8 }}>
-                          {t('chart.cpa_adherence')}
-                        </span>
-                        {personalAA !== null && (
-                          <span className="text-[10px] font-semibold whitespace-nowrap"
-                            style={{ color: aaColor }}>
-                            {fmtText(personalAA)} {fmt(personalAA).unit}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    {rawAA > 0 && rawAA !== personalAA && (
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0 mt-0.5">
-                        <span className="text-[9px] font-bold uppercase tracking-wide whitespace-nowrap" style={{ color: 'var(--text-tertiary)' }}>Base</span>
-                        <span className="text-[10px] font-semibold whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                          {fmtText(rawAA)} {fmt(rawAA).unit}
-                        </span>
-                      </div>
-                    )}
-                  </>
-                )}
-                {currentAA > 0 && (
-                  <div className="mt-1 text-[9px] leading-tight italic" style={{ color: 'var(--text-tertiary)' }}>
-                    {t(noteKey)}
-                  </div>
-                )}
-              </div>
-                );
-              })()}
+                {currentAA > 0 ? `${aaLabel} ${aaHeadline.value} ${aaHeadline.unit}` : `${aaLabel} --`}
+              </span>
             </div>
           </div>
 
-          {/* Side cards */}
-          <div className="flex flex-col gap-3 md:grid md:grid-cols-3 md:gap-4 lg:flex lg:gap-3 lg:h-full">
-
-            {/* Row 1: total dose count + last CPA (compact, paired). On
-                tablets the wrapper dissolves (display: contents) so both
-                tiles join the three-column row; the lg side column is too
-                narrow for two tiles abreast, so they stack until xl. */}
-            <div className="grid grid-cols-2 gap-3 md:contents lg:grid lg:grid-cols-1 xl:grid-cols-2">
-
-              {/* Total dose count */}
-              <div className="flex items-center gap-2 p-3 md:p-4 glass-card card-lift-glass min-w-0">
-                <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl flex items-center justify-center border shrink-0"
-                  style={{ background: 'var(--accent-50)', borderColor: 'var(--accent-200)' }}>
-                  <Activity size={16} style={{ color: 'var(--accent-500)' }} />
-                </div>
-                <div className="leading-tight min-w-0 flex-1">
-                  <p className="text-[10px] md:text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                    {t('overview.total_doses')}
-                  </p>
-                  <p className="text-lg md:text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-                    {events.length || 0}
-                  </p>
-                </div>
-              </div>
-
-              {/* Last anti-androgen dose (CPA / bicalutamide) */}
-              <div className="flex items-start gap-2 p-3 md:p-4 glass-card card-lift-glass min-w-0">
-                <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl flex items-center justify-center border shrink-0"
-                  style={{ background: 'var(--bg-card-hover)', borderColor: 'var(--border-primary)' }}>
-                  <Pill size={16} style={{ color: '#3b82f6' }} />
-                </div>
-                <div className="leading-tight min-w-0 flex-1">
-                  <p className="text-[10px] md:text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                    {t('overview.last_antiandrogen')}
-                  </p>
-                  {lastAntiandrogenDose ? (
-                    <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0 mt-0.5 min-w-0">
-                      <p className="text-sm md:text-base font-bold font-mono whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
-                        {`${formatDoseMG(lastAntiandrogenDose.doseMG)} mg`}
-                      </p>
-                      <span className="text-[9px] font-bold uppercase tracking-wide px-1 py-0.5 rounded"
-                        style={{ background: 'var(--bg-card-hover)', color: 'var(--text-tertiary)' }}>
-                        {lastAntiandrogenDose.ester}
-                      </span>
-                      <span className="text-[10px] font-medium whitespace-nowrap" style={{ color: 'var(--text-tertiary)' }}>
-                        {formatTimeAgo(lastAntiandrogenDose.timeH)}
-                      </span>
-                    </div>
-                  ) : (
-                    <p className="text-base md:text-lg font-bold" style={{ color: 'var(--text-tertiary)' }}>--</p>
-                  )}
-                </div>
-              </div>
-
+          {/* Quick Dose Card (快速记药 — Multi-preset one-tap logging + separate 记药设置) */}
+          <div
+            className="lg:col-span-2 rounded-[24px] p-4 flex flex-col justify-between gap-3.5"
+            style={{ background: 'var(--md-surface-container-low)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[18px] font-bold tracking-tight" style={{ color: 'var(--md-on-surface)' }}>
+                {isZh ? '快速记药' : 'Quick Dose'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setQuickSetupOpen(true)}
+                className="px-4 py-1.5 rounded-full text-xs font-bold transition-all active:scale-95"
+                style={{
+                  background: 'var(--md-primary-container)',
+                  color: 'var(--md-on-primary-container)',
+                }}
+              >
+                {isZh ? '记药设置' : 'Setup'}
+              </button>
             </div>
 
-            {/* Last estradiol dose (non-oral) — full width, content redistributes when stretched on desktop */}
-            <div className="flex flex-col p-3 md:p-4 glass-card card-lift-glass md:flex-1 min-h-0">
-              {/* Top row: icon + label + route badge + time-ago */}
-              <div className="flex items-start gap-3 shrink-0">
-                <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl flex items-center justify-center border shrink-0"
-                  style={{ background: 'var(--bg-card-hover)', borderColor: 'var(--border-primary)' }}>
-                  {lastE2Dose
-                    ? (
-                      lastE2Dose.route === Route.injection ? <Syringe size={16} className="text-pink-400 md:w-5 md:h-5" />
-                      : lastE2Dose.route === Route.sublingual ? <Pill size={16} className="text-teal-500 md:w-5 md:h-5" />
-                      : lastE2Dose.route === Route.gel ? <Droplet size={16} className="text-cyan-500 md:w-5 md:h-5" />
-                      : lastE2Dose.route === Route.patchApply ? <Sticker size={16} className="text-orange-500 md:w-5 md:h-5" />
-                      : <Syringe size={16} style={{ color: 'var(--text-tertiary)' }} />
-                    )
-                    : <Syringe size={16} style={{ color: 'var(--text-tertiary)' }} />
-                  }
-                </div>
-                <div className="leading-tight min-w-0 flex-1">
-                  <p className="text-[11px] md:text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                    {t('overview.last_e2')}
+            {quickPresets.length === 0 ? (
+              <div className="flex items-center justify-between gap-3 py-1">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold truncate" style={{ color: 'var(--md-on-surface)' }}>
+                    {isZh ? '暂未配置快捷用药' : 'No quick doses configured'}
                   </p>
-                  {lastE2Dose && (
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-0.5">
-                      <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded"
-                        style={{ background: 'var(--accent-50)', color: 'var(--accent-500)' }}>
-                        {t(`route.${lastE2Dose.route}`)}
-                      </span>
-                      <span className="text-[10px] font-medium whitespace-nowrap" style={{ color: 'var(--text-tertiary)' }}>
-                        {formatTimeAgo(lastE2Dose.timeH)}
-                      </span>
-                    </div>
-                  )}
+                  <p className="text-xs truncate mt-0.5" style={{ color: 'var(--md-on-surface-variant)' }}>
+                    {isZh ? '点击「记药设置」放入日常服用的药物' : 'Tap Setup to add your routine meds'}
+                  </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setQuickSetupOpen(true)}
+                  className="shrink-0 px-3.5 py-2 rounded-2xl text-xs font-bold inline-flex items-center gap-1 transition active:scale-95"
+                  style={{
+                    background: 'var(--md-tertiary-container)',
+                    color: 'var(--md-on-tertiary-container)',
+                  }}
+                >
+                  <Plus size={14} strokeWidth={2.5} />
+                  <span>{isZh ? '配置' : 'Add'}</span>
+                </button>
               </div>
+            ) : (
+              <div className="space-y-3">
+                {quickPresets.map(preset => {
+                  const iconBg =
+                    preset.route === Route.injection ? 'var(--md-primary-container)' :
+                    isAntiandrogen(preset.ester) ? 'var(--md-tertiary-container)' :
+                    'var(--md-secondary-container)';
+                  const iconFg =
+                    preset.route === Route.injection ? 'var(--md-on-primary-container)' :
+                    isAntiandrogen(preset.ester) ? 'var(--md-on-tertiary-container)' :
+                    'var(--md-on-secondary-container)';
+                  const title =
+                    preset.route === Route.patchRemove ? t('route.patchRemove') :
+                    (preset.route === Route.gel && preset.extras?.[ExtraKey.gelProductId] !== undefined
+                      ? (() => {
+                          const gp = allGels.find(p => p.id === preset.extras[ExtraKey.gelProductId]);
+                          return gp ? (gp.name || t(gp.nameKey)) : t(`ester.${preset.ester}`);
+                        })()
+                      : t(`ester.${preset.ester}`));
+                  const doseText = formatPresetDoseText(preset);
+                  const lastMatch = findLastMatchingDose(preset);
+                  const intervalLbl = formatIntervalLabel(preset.intervalHours, isZh);
+                  const timeOrCycle = lastMatch
+                    ? formatTimeAgo(lastMatch.timeH)
+                    : (intervalLbl || (isZh ? '尚未记录' : 'Not logged yet'));
+                  const isLogged = justLoggedId === preset.id;
 
-              {/* Body: dose number — auto-fits to container width, always one line */}
-              {lastE2Dose ? (
-                <div className="flex flex-col mt-3 md:mt-4 md:flex-1 md:justify-center min-w-0">
-                  <div ref={e2DoseRef} className="w-full min-w-0 relative overflow-hidden">
-                    <p className="font-semibold font-mono leading-none whitespace-nowrap"
-                      aria-label={lastE2DoseStr}
-                      style={{ color: 'var(--text-secondary)', fontSize: `${e2DoseFontSize}px`, letterSpacing: `${e2DoseLetterSpacing}px` }}>
-                      {lastE2DoseStr}
-                    </p>
-                    {/* Invisible measuring sibling at maxPx: the hook reads its
-                        offsetWidth so the natural width matches what the DOM
-                        would actually render — canvas measureText diverges
-                        from the real font stack on some devices, which caused
-                        the responsive sizing to fail on route remount. */}
-                    <span
-                      ref={e2MeasureRef}
-                      aria-hidden
-                      className="font-semibold font-mono whitespace-nowrap"
-                      style={{
-                        position: 'absolute',
-                        display: 'inline-block',
-                        left: 0,
-                        top: 0,
-                        width: 'max-content',
-                        maxWidth: 'none',
-                        visibility: 'hidden',
-                        pointerEvents: 'none',
-                        fontSize: `${E2_DOSE_MAX_FONT_PX}px`,
-                        letterSpacing: 'normal',
-                        lineHeight: 1,
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {lastE2DoseStr}
-                    </span>
-                  </div>
-                  <p className="text-[10px] md:text-xs font-mono mt-1.5 md:mt-2 whitespace-nowrap" style={{ color: 'var(--text-tertiary)' }}>
-                    {lastE2Dose.route === Route.patchApply
-                      ? t('overview.patch_applied_at').replace('{time}', formatTime(new Date(lastE2Dose.timeH * 3600000)))
-                      : formatTime(new Date(lastE2Dose.timeH * 3600000))}
-                  </p>
-                </div>
-              ) : (
-                <div className="flex flex-col mt-3 md:flex-1 md:justify-center">
-                  <p className="text-2xl md:text-3xl font-bold" style={{ color: 'var(--text-tertiary)' }}>--</p>
-                </div>
-              )}
+                  return (
+                    <div key={preset.id} className="flex items-center gap-3">
+                      <div
+                        className="w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0"
+                        style={{ background: iconBg, color: iconFg }}
+                      >
+                        {getRouteIcon(preset.route)}
+                      </div>
 
-              {/* Bottom-aligned extra info (sublingual hold time / θ).
-                  Priority mirrors DoseFormModal: if both fields exist on stale
-                  data, tier wins so the on-screen value matches what the edit
-                  form will display. */}
-              {lastE2Dose && lastE2Dose.route === Route.sublingual && (() => {
-                const theta = lastE2Dose.extras?.[ExtraKey.sublingualTheta];
-                const tierRaw = lastE2Dose.extras?.[ExtraKey.sublingualTier];
-                let extraText: string | null = null;
-                if (tierRaw !== undefined) {
-                  const idx = Math.min(SL_TIER_ORDER.length - 1, Math.max(0, Math.round(tierRaw)));
-                  extraText = t(`sl.mode.${SL_TIER_ORDER[idx]}`);
-                } else if (theta !== undefined && Number.isFinite(theta)) {
-                  extraText = `θ ${theta.toFixed(2)}`;
-                }
-                if (!extraText) return null;
-                return (
-                  <div className="mt-2 md:mt-3 pt-2 md:pt-3 border-t shrink-0"
-                    style={{ borderColor: 'var(--border-secondary)' }}>
-                    <p className="text-[10px] md:text-xs font-medium truncate" style={{ color: 'var(--text-secondary)' }}>
-                      {t('field.sl_duration')}: <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{extraText}</span>
-                    </p>
-                  </div>
-                );
-              })()}
-            </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-bold truncate" style={{ color: 'var(--md-on-surface)' }}>
+                          {title}
+                        </p>
+                        <p className="text-xs truncate mt-0.5" style={{ color: 'var(--md-on-surface-variant)' }}>
+                          {doseText ? `${doseText} · ` : ''}
+                          {t(`route.${preset.route}`)}
+                          {` · ${timeOrCycle}`}
+                        </p>
+                      </div>
 
+                      <button
+                        type="button"
+                        onClick={() => handleQuickLogPreset(preset)}
+                        className="shrink-0 px-4 py-2.5 rounded-2xl text-sm font-bold transition-all active:scale-95 inline-flex items-center gap-1"
+                        style={{
+                          background: 'var(--md-tertiary-container)',
+                          color: 'var(--md-on-tertiary-container)',
+                        }}
+                      >
+                        {isLogged ? (
+                          <>
+                            <Check size={15} strokeWidth={2.5} />
+                            <span>{isZh ? '已记' : 'Done'}</span>
+                          </>
+                        ) : (
+                          <span>{isZh ? '记药' : 'Log'}</span>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       </header>
 
-      <main className="w-full overflow-x-hidden px-4 md:px-8 pb-6"
+      <main className="w-full overflow-x-hidden px-4 lg:px-8 pb-6 max-w-5xl mx-auto"
         style={{ background: 'var(--md-surface)', overscrollBehaviorX: 'none' }}>
         <ResultChart
           sim={simulation}
@@ -821,6 +771,13 @@ const OverviewView: React.FC<OverviewViewProps> = ({
         simulation={simulation}
         simCI={simCI}
         baselineE2PGmL={baselineE2PGmL}
+      />
+
+      <QuickDoseSetupModal
+        isOpen={quickSetupOpen}
+        onClose={() => setQuickSetupOpen(false)}
+        presets={quickPresets}
+        onChangePresets={handleUpdateQuickPresets}
       />
     </>
   );

@@ -5,7 +5,7 @@ import { SimulationResult, DoseEvent, interpolateConcentration_E2, interpolateCo
 import { Activity, RotateCcw, Info, FlaskConical, Camera } from 'lucide-react';
 import { calculateNiceDomain } from '../utils/chartAxis';
 import {
-    XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceDot, Area, AreaChart, ComposedChart, Scatter, Brush
+    XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceArea, ReferenceDot, Area, AreaChart, ComposedChart, Scatter, Brush
 } from 'recharts';
 
 interface SimCI {
@@ -315,6 +315,7 @@ const ResultChart = ({ sim, events, labResults = [], simCI, baselineE2PGmL, nowH
     const hasE2Personal = !!simCI && simCI.e2Adjusted.length > 0;
     const { t, lang } = useTranslation();
     const [xDomain, setXDomain] = useState<[number, number] | null>(null);
+    const [activeDuration, setActiveDuration] = useState<7 | 30>(7);
     const initializedRef = useRef(false);
     const pendingDomainRef = useRef<[number, number] | null>(null);
     const rafUpdateRef = useRef<number | null>(null);
@@ -753,77 +754,98 @@ const ResultChart = ({ sim, events, labResults = [], simCI, baselineE2PGmL, nowH
         scheduleDomainUpdate(clampDomain([start, end]));
     };
 
+    const hasPersonalModel = hasE2Personal;
+
     if (!sim || sim.timeH.length === 0) return (
-        <div className="h-72 md:h-96 flex flex-col items-center justify-center glass-card rounded-2xl p-8" style={{ color: 'var(--text-tertiary)' }}>
-            <Activity className="w-12 h-12 mb-4" style={{ color: 'var(--text-tertiary)' }} strokeWidth={1.5} />
-            <p className="text-sm font-medium">{t('timeline.empty')}</p>
+        <div
+            className="rounded-[24px] border p-4 flex flex-col gap-3"
+            style={{
+                background: 'var(--md-surface-container-lowest)',
+                borderColor: 'var(--md-outline-variant)',
+            }}
+        >
+            <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[15px] font-bold tracking-tight" style={{ color: 'var(--md-on-surface)' }}>
+                    {t('chart.title')}
+                </h2>
+                <div className="inline-flex items-center p-0.5 rounded-full" style={{ background: 'var(--md-surface-container-high)' }}>
+                    <span className="px-3 h-6 rounded-full text-[11px] font-bold inline-flex items-center"
+                        style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}>7d</span>
+                    <span className="px-3 h-6 rounded-full text-[11px] font-bold inline-flex items-center"
+                        style={{ color: 'var(--md-on-surface-variant)' }}>30d</span>
+                </div>
+            </div>
+            <div
+                className="h-56 md:h-72 rounded-2xl flex flex-col items-center justify-center border"
+                style={{
+                    background: 'color-mix(in srgb, var(--md-primary-container) 36%, var(--md-surface-container-lowest))',
+                    borderColor: 'color-mix(in srgb, var(--md-primary) 18%, transparent)',
+                    color: 'var(--md-on-surface-variant)',
+                }}
+            >
+                <Activity className="w-10 h-10 mb-2 opacity-60" strokeWidth={1.75} />
+                <p className="text-xs font-medium">{t('timeline.empty')}</p>
+            </div>
         </div>
     );
 
-    const [activeDuration, setActiveDuration] = useState<7 | 30>(7);
-    const hasPersonalModel = hasE2Personal;
-
     return (
-        <div className="rounded-[28px] relative overflow-hidden flex flex-col"
-            style={{ background: 'var(--md-surface-container-low)' }}>
-            {/* Title and 7d / 30d Connected Button Group */}
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 md:px-6 py-4">
-                <h2 className="min-w-0 text-base font-bold tracking-tight flex items-center gap-2 whitespace-nowrap"
+        <div className="rounded-[24px] relative overflow-hidden flex flex-col border"
+            style={{
+                background: 'var(--md-surface-container-lowest)',
+                borderColor: 'var(--md-outline-variant)',
+            }}>
+            {/* Title + 分享长图 pill + 7d / 30d pill */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-2">
+                <h2 className="min-w-0 text-[15px] font-bold tracking-tight flex items-center gap-2 whitespace-nowrap"
                     style={{ color: 'var(--md-on-surface)' }}>
                     <span className="truncate">{t('chart.title')}</span>
-                    {hasPersonalModel && (
-                        <span className="shrink-0 text-[11px] font-medium" style={{ color: 'var(--md-primary)' }}>
-                            · {t('chart.personal_model')}
-                        </span>
-                    )}
                 </h2>
 
                 <div className="ml-auto flex shrink-0 items-center gap-2">
-                    <div className="md-connected-group">
-                        <button
-                            type="button"
-                            data-selected={activeDuration === 7}
-                            onClick={() => { setActiveDuration(7); zoomToDuration(7); }}
-                            className={`md-connected-item px-3.5 h-8 text-xs font-medium ${
-                                activeDuration === 7
-                                    ? 'bg-[var(--md-primary)] text-[var(--md-on-primary)]'
-                                    : 'bg-[var(--md-surface-container-highest)] text-[var(--md-on-surface-variant)]'
-                            }`}>
-                            7d
-                        </button>
-                        <button
-                            type="button"
-                            data-selected={activeDuration === 30}
-                            onClick={() => { setActiveDuration(30); zoomToDuration(30); }}
-                            className={`md-connected-item px-3.5 h-8 text-xs font-medium ${
-                                activeDuration === 30
-                                    ? 'bg-[var(--md-primary)] text-[var(--md-on-primary)]'
-                                    : 'bg-[var(--md-surface-container-highest)] text-[var(--md-on-surface-variant)]'
-                            }`}>
-                            30d
-                        </button>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={() => { setActiveDuration(7); zoomToDuration(7); }}
-                        aria-label="Reset zoom"
-                        className="w-8 h-8 rounded-full flex items-center justify-center transition active:scale-95"
-                        style={{ background: 'var(--md-surface-container-high)', color: 'var(--md-on-surface-variant)' }}
-                    >
-                        <RotateCcw size={14} />
-                    </button>
                     {onShareImage && (
                         <button
                             type="button"
                             onClick={onShareImage}
-                            title="Share as Image"
-                            aria-label="Share as Image"
-                            className="hidden md:flex w-8 h-8 rounded-full items-center justify-center transition active:scale-95"
-                            style={{ background: 'var(--md-surface-container-high)', color: 'var(--md-on-surface-variant)' }}
+                            className="px-3 h-7 rounded-full text-xs font-medium transition active:scale-95"
+                            style={{ background: 'var(--md-surface-container-high)', color: 'var(--md-on-surface)' }}
                         >
-                            <Camera size={15} />
+                            {lang === 'zh' ? '分享长图' : 'Share'}
                         </button>
                     )}
+                    <div className="inline-flex items-center p-0.5 rounded-full"
+                        style={{ background: 'var(--md-surface-container-high)' }}>
+                        <button
+                            type="button"
+                            onClick={() => { setActiveDuration(7); zoomToDuration(7); }}
+                            className="px-3 h-6 rounded-full text-[11px] font-bold transition-all"
+                            style={activeDuration === 7
+                                ? { background: 'var(--md-primary)', color: 'var(--md-on-primary)' }
+                                : { color: 'var(--md-on-surface-variant)' }}>
+                            7d
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => { setActiveDuration(30); zoomToDuration(30); }}
+                            className="px-3 h-6 rounded-full text-[11px] font-bold transition-all"
+                            style={activeDuration === 30
+                                ? { background: 'var(--md-primary)', color: 'var(--md-on-primary)' }
+                                : { color: 'var(--md-on-surface-variant)' }}>
+                            30d
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            {/* Dual-Axis Legend Row */}
+            <div className="flex items-center justify-between px-4 pb-2 text-[11px] font-bold">
+                <div className="inline-flex items-center gap-1.5" style={{ color: 'var(--md-primary)' }}>
+                    <span className="w-2 h-2 rounded-full inline-block" style={{ background: 'var(--md-primary)' }} />
+                    <span>E2 雌二醇 (pg/mL)</span>
+                </div>
+                <div className="inline-flex items-center gap-1.5" style={{ color: 'var(--md-tertiary)' }}>
+                    <span className="w-2 h-2 rounded-full inline-block" style={{ background: 'var(--md-tertiary)' }} />
+                    <span>{aaLabel} 抗雄 ({aaUnit})</span>
                 </div>
             </div>
 
@@ -871,11 +893,10 @@ const ResultChart = ({ sim, events, labResults = [], simCI, baselineE2PGmL, nowH
                             allowDataOverflow={false}
                             allowDecimals={false}
                             tickFormatter={formatAxisTick}
-                            tick={{fontSize: 10, fill: 'var(--md-primary)', fontWeight: 600}}
+                            tick={{fontSize: 10, fill: 'var(--md-primary)', fontWeight: 700}}
                             axisLine={false}
                             tickLine={false}
-                            width={50}
-                            label={{ value: 'E2 (pg/mL)', angle: -90, position: 'left', offset: 0, style: { fontSize: 11, fill: 'var(--md-primary)', fontWeight: 700, textAnchor: 'middle' } }}
+                            width={34}
                         />
                         {hasCPADoses && (
                         <YAxis
@@ -885,11 +906,10 @@ const ResultChart = ({ sim, events, labResults = [], simCI, baselineE2PGmL, nowH
                             domain={yAxisRight}
                             allowDataOverflow={false}
                             tickFormatter={formatAxisTick}
-                            tick={{fontSize: 10, fill: 'var(--md-tertiary)', fontWeight: 600}}
+                            tick={{fontSize: 10, fill: 'var(--md-tertiary)', fontWeight: 700}}
                             axisLine={false}
                             tickLine={false}
-                            width={50}
-                            label={{ value: `${aaLabel} (${aaUnit})`, angle: 90, position: 'right', offset: 0, style: { fontSize: 11, fill: 'var(--md-tertiary)', fontWeight: 700, textAnchor: 'middle' } }}
+                            width={30}
                         />
                         )}
                         {/* Hidden right axis when no CPA data — Recharts requires at least one yAxisId="right" */}
@@ -906,7 +926,15 @@ const ResultChart = ({ sim, events, labResults = [], simCI, baselineE2PGmL, nowH
                             cursor={{ stroke: '#f6c4d7', strokeWidth: 1, strokeDasharray: '4 4' }}
                             trigger="hover"
                         />
-                        <ReferenceLine x={now} stroke="#f6c4d7" strokeDasharray="3 3" strokeWidth={1.2} yAxisId="left" />
+                        <ReferenceArea
+                            yAxisId="left"
+                            y1={100}
+                            y2={200}
+                            fill="var(--md-primary)"
+                            fillOpacity={0.08}
+                            ifOverflow="hidden"
+                        />
+                        <ReferenceLine x={now} stroke="var(--md-primary)" strokeOpacity={0.45} strokeDasharray="3 3" strokeWidth={1.2} yAxisId="left" />
                         {/* Endogenous baseline reference line — shown when a pre-dose baseline is
                             known but no personal model (post-dose learning) is active yet. */}
                         {!hasPersonalModel && baselineE2PGmL != null && baselineE2PGmL > 0 && (
@@ -1257,9 +1285,6 @@ const ResultChart = ({ sim, events, labResults = [], simCI, baselineE2PGmL, nowH
                             </AreaChart>
                         </ResponsiveContainer>
                     </div>
-                    <p className="text-[11px] text-center mt-1.5" style={{ color: 'var(--md-on-surface-variant)' }}>
-                        拖动两侧手柄调整曲线显示范围
-                    </p>
                 </div>
             )}
         </div>

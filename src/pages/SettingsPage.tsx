@@ -29,15 +29,15 @@ import { writeCustomGelProducts } from '../utils/doseForm';
 import { isRecord, precheckImportedBackup, importHasContent, importFallbackWeight, buildRepairedBackup, type ImportPrecheck } from '../utils/importData';
 import type { DoseEvent, LabResult } from '../../types';
 import type { GelProductSpec } from '../../pk';
-import { DEFAULT_WEIGHT_KG, latestEventWeight } from '../utils/weight';
+import { DEFAULT_WEIGHT_KG, latestEventWeight, prefillWeightKG } from '../utils/weight';
 import { APP_VERSION } from '../constants';
-import CustomSelect from '../components/CustomSelect';
 import CustomGelManager from '../components/CustomGelManager';
 import ImportModal from '../components/ImportModal';
 import PasswordInputModal from '../components/PasswordInputModal';
 import ModelInfoModal from '../components/ModelInfoModal';
 import DisclaimerModal from '../components/DisclaimerModal';
 import StatisticsModal from '../components/StatisticsModal';
+import Modal from '../components/ui/Modal';
 import ThemePicker from '../components/ui/ThemePicker';
 import type { ThemeMode } from '../contexts/ThemeContext';
 import type { Lang } from '../i18n/translations';
@@ -99,6 +99,11 @@ const SettingsPage: React.FC = () => {
     const [isDisclaimerOpen, setIsDisclaimerOpen] = useState(false);
     const [isStatisticsOpen, setIsStatisticsOpen] = useState(false);
     const [isModelInfoOpen, setIsModelInfoOpen] = useState(false);
+    const [isLangModalOpen, setIsLangModalOpen] = useState(false);
+    const [isGelModalOpen, setIsGelModalOpen] = useState(false);
+    const [isWeightModalOpen, setIsWeightModalOpen] = useState(false);
+    const [weightVersion, setWeightVersion] = useState(0);
+    const [weightDraft, setWeightDraft] = useState('');
     const [pendingImportText, setPendingImportText] = useState<string | null>(null);
 
     const languageOptions = useMemo(() => ([
@@ -429,276 +434,398 @@ const SettingsPage: React.FC = () => {
         });
     };
 
-    const sectionTitleClass = "px-1 text-xs font-bold uppercase tracking-wider";
+    const isZh = lang === 'zh' || lang === 'zh-TW';
+    const currentWeight = useMemo(() => {
+        // Explicit hrt-weight override takes precedence when edited in Settings if newer or when no events exist
+        try {
+            const stored = localStorage.getItem('hrt-weight');
+            if (stored !== null) {
+                const parsed = parseFloat(stored);
+                if (Number.isFinite(parsed) && parsed > 0) return parsed;
+            }
+        } catch { /* ignore */ }
+        return prefillWeightKG(events);
+    }, [events, weightVersion]);
+
+    const currentLangLabel = useMemo(() => {
+        const found = languageOptions.find(o => o.value === lang);
+        return found ? found.label : lang.toUpperCase();
+    }, [languageOptions, lang]);
+
+    const handleOpenWeightModal = () => {
+        setWeightDraft(currentWeight.toFixed(1));
+        setIsWeightModalOpen(true);
+    };
+
+    const handleSaveWeight = () => {
+        const parsed = parseFloat(weightDraft);
+        if (!Number.isFinite(parsed) || parsed < 20 || parsed > 250) {
+            showDialog('alert', isZh ? '请输入合理的体重数值（20–250 kg）' : 'Please enter a valid weight (20–250 kg)');
+            return;
+        }
+        const rounded = Math.round(parsed * 10) / 10;
+        localStorage.setItem('hrt-weight', String(rounded));
+        const now = new Date().toISOString();
+        localStorage.setItem('hrt-last-modified', now);
+        localStorage.setItem('hrt-last-data-updated', now);
+        window.dispatchEvent(new CustomEvent('hrt-local-data-updated', { detail: { key: 'hrt-weight', lastModified: now } }));
+        setWeightVersion(v => v + 1);
+        setIsWeightModalOpen(false);
+    };
+
+    const getModeLabel = (mode: ThemeMode, labelKey: string) => {
+        if (isZh) {
+            if (mode === 'system') return '跟随系统';
+            if (mode === 'light') return '浅色';
+            return '深色';
+        }
+        return t(labelKey);
+    };
 
     return (
-        <div className="min-h-full px-4 py-6 md:px-6">
-            <div className="mx-auto w-full max-w-2xl space-y-6">
-                {/* Page title */}
-                <div className="rounded-2xl glass-card glass-highlight relative overflow-hidden p-5">
-                    <h1 className="flex items-center gap-2 text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
-                        <SettingsIcon size={24} style={{ color: 'var(--accent-500)' }} />
-                        {t('nav.settings') || 'Settings'}
-                    </h1>
-                </div>
+        <div className="min-h-full px-4 py-5 md:px-6">
+            <div className="mx-auto w-full max-w-2xl space-y-4">
+                {/* Page Title */}
+                <h1 className="text-2xl font-bold tracking-tight px-0.5" style={{ color: 'var(--md-on-surface)' }}>
+                    {t('nav.settings') || '设置'}
+                </h1>
 
-                {/* Appearance Section */}
-                <section className="space-y-2">
-                    <h2 className={sectionTitleClass} style={{ color: 'var(--text-tertiary)' }}>
-                        {t('settings.group.appearance') || 'Appearance'}
+                {/* Card 1: Appearance & Dynamic Color (Material You) */}
+                <section
+                    className="rounded-[24px] p-4 space-y-3.5"
+                    style={{ background: 'var(--md-surface-container-low)' }}
+                >
+                    <h2 className="text-sm font-bold px-0.5" style={{ color: 'var(--md-on-surface)' }}>
+                        {isZh ? '外观与动态配色 (Material You)' : `${t('settings.group.appearance') || 'Appearance'} (Material You)`}
                     </h2>
-                    <div className="rounded-2xl glass-card p-5 space-y-5">
-                        {/* Theme Color */}
-                        <div>
-                            <div className="flex items-start gap-3 mb-4">
-                                <Palette size={20} style={{ color: 'var(--accent-500)' }} />
-                                <div>
-                                    <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>{t('settings.theme.title')}</p>
-                                    <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{t('settings.theme.desc')}</p>
-                                </div>
-                            </div>
-                            <ThemePicker />
-                        </div>
 
-                        {/* Theme Mode */}
-                        <div className="border-t pt-4" style={{ borderColor: 'var(--border-secondary)' }}>
-                            <div className="space-y-3">
-                                <div className="flex items-start gap-3">
-                                    {themeMode === 'system' ? <Monitor size={20} style={{ color: 'var(--accent-500)' }} /> : themeMode === 'dark' ? <Moon size={20} style={{ color: 'var(--accent-500)' }} /> : <Sun size={20} style={{ color: 'var(--accent-500)' }} />}
-                                    <div>
-                                        <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>{t('settings.theme.mode')}</p>
-                                        <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{t('settings.theme.mode_desc')}</p>
-                                    </div>
-                                </div>
-                                <div className="md-connected-group w-full" role="radiogroup" aria-label={t('settings.theme.mode')}>
-                                    {THEME_MODE_OPTIONS.map(([mode, Icon, labelKey], index) => {
-                                        const active = themeMode === mode;
-                                        return (
-                                            <button
-                                                key={mode}
-                                                type="button"
-                                                role="radio"
-                                                aria-checked={active}
-                                                data-selected={active}
-                                                tabIndex={active ? 0 : -1}
-                                                ref={(el) => { themeModeRefs.current[index] = el; }}
-                                                onClick={() => setThemeMode(mode)}
-                                                onKeyDown={(e) => handleThemeModeKeyDown(e, index)}
-                                                className="md-connected-item flex-1 flex h-10 items-center justify-center gap-2 px-3 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-primary)]"
-                                                style={active ? {
-                                                    background: 'var(--md-primary)',
-                                                    color: 'var(--md-on-primary)',
-                                                } : {
-                                                    background: 'var(--md-surface-container-highest)',
-                                                    color: 'var(--md-on-surface-variant)',
-                                                }}
-                                            >
-                                                <Icon size={16} />
-                                                <span>{t(labelKey)}</span>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                        </div>
+                    <div
+                        className="grid grid-cols-3 gap-1 p-1 rounded-full"
+                        style={{ background: 'var(--md-surface-container-high)' }}
+                        role="radiogroup"
+                        aria-label={t('settings.theme.mode')}
+                    >
+                        {THEME_MODE_OPTIONS.map(([mode, _Icon, labelKey], index) => {
+                            const active = themeMode === mode;
+                            return (
+                                <button
+                                    key={mode}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={active}
+                                    tabIndex={active ? 0 : -1}
+                                    ref={(el) => { themeModeRefs.current[index] = el; }}
+                                    onClick={() => setThemeMode(mode)}
+                                    onKeyDown={(e) => handleThemeModeKeyDown(e, index)}
+                                    className="flex h-9 items-center justify-center rounded-full px-3 text-xs font-bold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-primary)]"
+                                    style={active ? {
+                                        background: 'var(--md-primary)',
+                                        color: 'var(--md-on-primary)',
+                                    } : {
+                                        color: 'var(--md-on-surface-variant)',
+                                    }}
+                                >
+                                    <span>{getModeLabel(mode, labelKey)}</span>
+                                </button>
+                            );
+                        })}
                     </div>
+
+                    <ThemePicker />
                 </section>
 
-                {/* Language Section */}
-                <section className="space-y-2">
-                    <h2 className={sectionTitleClass} style={{ color: 'var(--text-tertiary)' }}>
-                        {t('settings.group.general') || 'General'}
-                    </h2>
-                    <div className="rounded-2xl glass-card p-4">
-                        <div className="mb-3 flex items-start gap-3">
-                            <Languages className="text-blue-500" size={20} />
-                            <div>
-                                <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>{t('drawer.lang')}</p>
-                                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{t('drawer.lang_hint')}</p>
-                            </div>
-                            <div className="ml-auto text-xs font-bold" style={{ color: 'var(--text-secondary)' }}>{lang.toUpperCase()}</div>
-                        </div>
-                        <CustomSelect
-                            value={lang}
-                            onChange={(value) => setLang(value as Lang)}
-                            options={languageOptions}
-                        />
-                    </div>
+                {/* Card 2: Core Preferences List (matching 04 设置 · Settings (MD3e).png) */}
+                <section
+                    className="rounded-[24px] p-3 space-y-2"
+                    style={{ background: 'var(--md-surface-container-low)' }}
+                >
+                    <button
+                        type="button"
+                        onClick={() => setIsLangModalOpen(true)}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 rounded-[18px] text-left transition active:scale-[0.985]"
+                        style={{ background: 'var(--md-surface-container-lowest)' }}
+                    >
+                        <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+                            {isZh ? '语言设置' : t('drawer.lang')}
+                        </span>
+                        <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+                            {currentLangLabel} ›
+                        </span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={handleOpenWeightModal}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 rounded-[18px] text-left transition active:scale-[0.985]"
+                        style={{ background: 'var(--md-surface-container-lowest)' }}
+                    >
+                        <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+                            {isZh ? '当前体重' : (t('field.weight') || 'Current Weight')}
+                        </span>
+                        <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+                            {currentWeight.toFixed(1)} kg ›
+                        </span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setIsGelModalOpen(true)}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 rounded-[18px] text-left transition active:scale-[0.985]"
+                        style={{ background: 'var(--md-surface-container-lowest)' }}
+                    >
+                        <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+                            {isZh ? '自定义凝胶配方' : (t('settings.group.gels') || 'Custom Gels')}
+                        </span>
+                        <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+                            {isZh ? `${gelProducts.length} 个配方` : `${gelProducts.length}`} ›
+                        </span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setIsModelInfoOpen(true)}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 rounded-[18px] text-left transition active:scale-[0.985]"
+                        style={{ background: 'var(--md-surface-container-lowest)' }}
+                    >
+                        <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+                            {isZh ? '药代动力学模型说明' : t('drawer.model_title')}
+                        </span>
+                        <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+                            {isZh ? '查看' : 'View'} ›
+                        </span>
+                    </button>
                 </section>
 
-                {/* Custom gels Section */}
-                <section className="space-y-2">
-                    <h2 className={sectionTitleClass} style={{ color: 'var(--text-tertiary)' }}>
-                        {t('settings.group.gels') || 'Custom gels'}
-                    </h2>
-                    <CustomGelManager />
+                {/* Card 3: Export / Import Side-by-Side Tonal Pills */}
+                <section
+                    className="rounded-[24px] p-3.5 grid grid-cols-2 gap-2.5"
+                    style={{ background: 'var(--md-surface-container-low)' }}
+                >
+                    <button
+                        type="button"
+                        onClick={handleExport}
+                        className="h-10 rounded-full text-xs font-bold flex items-center justify-center transition active:scale-95"
+                        style={{
+                            background: 'var(--md-primary-container)',
+                            color: 'var(--md-on-primary-container)',
+                        }}
+                    >
+                        <span>{isZh ? '导出数据' : t('export.title')}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setIsImportModalOpen(true)}
+                        className="h-10 rounded-full text-xs font-bold flex items-center justify-center transition active:scale-95"
+                        style={{
+                            background: 'var(--md-secondary-container)',
+                            color: 'var(--md-on-secondary-container)',
+                        }}
+                    >
+                        <span>{isZh ? '导入数据' : t('import.title')}</span>
+                    </button>
                 </section>
 
-                {/* Data Section */}
-                <section className="space-y-2">
-                    <h2 className={sectionTitleClass} style={{ color: 'var(--md-on-surface-variant)' }}>
-                        {t('settings.group.data') || 'Data Management'}
-                    </h2>
-                    <div className="md-segmented-list">
-                        <button
-                            onClick={() => setIsImportModalOpen(true)}
-                            className="md-segmented-row flex w-full items-center gap-3.5 px-4 py-3.5 text-left"
-                            style={{ color: 'var(--md-on-surface)' }}
-                        >
-                            <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                                style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}>
-                                <Upload size={18} />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <p className="text-[15px] font-medium">{t('import.title')}</p>
-                                <p className="text-xs truncate" style={{ color: 'var(--md-on-surface-variant)' }}>{t('drawer.import_hint')}</p>
-                            </div>
-                            <ChevronRight size={18} style={{ color: 'var(--md-on-surface-variant)' }} />
-                        </button>
+                {/* Card 4: Additional Data & About Items (preserving 100% of original app actions) */}
+                <section
+                    className="rounded-[24px] p-3 space-y-2"
+                    style={{ background: 'var(--md-surface-container-low)' }}
+                >
+                    <button
+                        type="button"
+                        onClick={handleQuickExport}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3 rounded-[18px] text-left transition active:scale-[0.985]"
+                        style={{ background: 'var(--md-surface-container-lowest)' }}
+                    >
+                        <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+                            {t('drawer.export_quick')}
+                        </span>
+                        <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+                            {isZh ? '复制' : 'Copy'} ›
+                        </span>
+                    </button>
 
-                        <button
-                            onClick={handleExport}
-                            className="md-segmented-row flex w-full items-center gap-3.5 px-4 py-3.5 text-left"
-                            style={{ color: 'var(--md-on-surface)' }}
-                        >
-                            <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                                style={{ background: 'var(--md-primary-container)', color: 'var(--md-on-primary-container)' }}>
-                                <Download size={18} />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <p className="text-[15px] font-medium">{lang === 'zh' ? '导出数据' : t('export.title')}</p>
-                                <p className="text-xs truncate" style={{ color: 'var(--md-on-surface-variant)' }}>{t('drawer.save_hint')}</p>
-                            </div>
-                            <ChevronRight size={18} style={{ color: 'var(--md-on-surface-variant)' }} />
-                        </button>
+                    <button
+                        type="button"
+                        onClick={() => setIsStatisticsOpen(true)}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3 rounded-[18px] text-left transition active:scale-[0.985]"
+                        style={{ background: 'var(--md-surface-container-lowest)' }}
+                    >
+                        <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+                            {t('statistics.title')}
+                        </span>
+                        <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+                            {isZh ? '查看' : 'View'} ›
+                        </span>
+                    </button>
 
-                        <button
-                            onClick={handleQuickExport}
-                            className="md-segmented-row flex w-full items-center gap-3.5 px-4 py-3.5 text-left"
-                            style={{ color: 'var(--md-on-surface)' }}
-                        >
-                            <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                                style={{ background: 'var(--md-secondary-container)', color: 'var(--md-on-secondary-container)' }}>
-                                <Copy size={18} />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <p className="text-[15px] font-medium">{t('drawer.export_quick')}</p>
-                                <p className="text-xs truncate" style={{ color: 'var(--md-on-surface-variant)' }}>{t('drawer.export_quick_hint')}</p>
-                            </div>
-                            <ChevronRight size={18} style={{ color: 'var(--md-on-surface-variant)' }} />
-                        </button>
+                    <button
+                        type="button"
+                        onClick={() => setIsDisclaimerOpen(true)}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3 rounded-[18px] text-left transition active:scale-[0.985]"
+                        style={{ background: 'var(--md-surface-container-lowest)' }}
+                    >
+                        <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+                            {t('drawer.disclaimer')}
+                        </span>
+                        <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+                            {isZh ? '查看' : 'View'} ›
+                        </span>
+                    </button>
 
-                        <button
-                            onClick={handleClearAllEvents}
-                            disabled={!events.length}
-                            className={`md-segmented-row flex w-full items-center gap-3.5 px-4 py-3.5 text-left ${
-                                events.length ? '' : 'cursor-not-allowed opacity-50'
-                            }`}
-                            style={{ color: 'var(--md-error)' }}
-                        >
-                            <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                                style={{ background: 'var(--md-error-container)', color: 'var(--md-on-error-container)' }}>
-                                <Trash2 size={18} />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <p className="text-[15px] font-medium">{t('drawer.clear')}</p>
-                                <p className="text-xs truncate" style={{ color: 'var(--md-on-surface-variant)' }}>{t('drawer.clear_confirm')}</p>
-                            </div>
-                            <ChevronRight size={18} style={{ color: 'var(--md-on-surface-variant)' }} />
-                        </button>
-                    </div>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            showDialog('confirm', t('drawer.github_confirm'), () => {
+                                window.open('https://github.com/TransmtfTeam/Transmtf-HRT-Tracker', '_blank');
+                            });
+                        }}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3 rounded-[18px] text-left transition active:scale-[0.985]"
+                        style={{ background: 'var(--md-surface-container-lowest)' }}
+                    >
+                        <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+                            {t('drawer.github')}
+                        </span>
+                        <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+                            GitHub ›
+                        </span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            showDialog('confirm', t('drawer.contact_confirm'), () => {
+                                window.open('https://x.com/axzamyzed', '_blank');
+                            });
+                        }}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3 rounded-[18px] text-left transition active:scale-[0.985]"
+                        style={{ background: 'var(--md-surface-container-lowest)' }}
+                    >
+                        <span className="text-sm font-medium" style={{ color: 'var(--md-on-surface)' }}>
+                            {t('drawer.contact')}
+                        </span>
+                        <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-primary)' }}>
+                            @axzamyzed ›
+                        </span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={handleClearAllEvents}
+                        disabled={!events.length}
+                        className={`flex w-full items-center justify-between gap-3 px-4 py-3 rounded-[18px] text-left transition ${
+                            events.length ? 'active:scale-[0.985]' : 'cursor-not-allowed opacity-50'
+                        }`}
+                        style={{ background: 'var(--md-surface-container-lowest)' }}
+                    >
+                        <span className="text-sm font-medium" style={{ color: 'var(--md-error)' }}>
+                            {t('drawer.clear')}
+                        </span>
+                        <span className="text-[13px] font-bold shrink-0" style={{ color: 'var(--md-error)' }}>
+                            {isZh ? '清空' : 'Clear'} ›
+                        </span>
+                    </button>
                 </section>
 
-                {/* About Section */}
-                <section className="space-y-2">
-                    <h2 className={sectionTitleClass} style={{ color: 'var(--text-tertiary)' }}>
-                        {t('settings.group.about') || 'About'}
-                    </h2>
-                    <div className="overflow-hidden rounded-2xl glass-card divide-y divide-[var(--border-secondary)]">
-                        <button
-                            onClick={() => setIsModelInfoOpen(true)}
-                            className="flex w-full items-center gap-3 px-4 py-4 text-left transition btn-press-glass"
-                            style={{ color: 'var(--text-primary)' }}
-                            onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-card-hover)'}
-                            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                        >
-                            <Info className="text-purple-500" size={20} />
-                            <div>
-                                <p className="text-sm font-bold">{t('drawer.model_title')}</p>
-                                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{t('drawer.model_desc')}</p>
-                            </div>
-                        </button>
-
-                        <button
-                            onClick={() => {
-                                showDialog('confirm', t('drawer.github_confirm'), () => {
-                                    window.open('https://github.com/TransmtfTeam/Transmtf-HRT-Tracker', '_blank');
-                                });
-                            }}
-                            className="flex w-full items-center gap-3 px-4 py-4 text-left transition btn-press-glass"
-                            style={{ color: 'var(--text-primary)' }}
-                            onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-card-hover)'}
-                            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                        >
-                            <Github size={20} style={{ color: 'var(--text-secondary)' }} />
-                            <div>
-                                <p className="text-sm font-bold">{t('drawer.github')}</p>
-                                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{t('drawer.github_desc')}</p>
-                            </div>
-                        </button>
-
-                        <button
-                            onClick={() => {
-                                showDialog('confirm', t('drawer.contact_confirm'), () => {
-                                    window.open('https://x.com/axzamyzed', '_blank');
-                                });
-                            }}
-                            className="flex w-full items-center gap-3 px-4 py-4 text-left transition btn-press-glass"
-                            style={{ color: 'var(--text-primary)' }}
-                            onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-card-hover)'}
-                            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                        >
-                            <AtSign size={20} style={{ color: 'var(--text-secondary)' }} />
-                            <div>
-                                <p className="text-sm font-bold">{t('drawer.contact')}</p>
-                                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{t('drawer.contact_desc')}</p>
-                            </div>
-                        </button>
-
-                        <button
-                            onClick={() => setIsStatisticsOpen(true)}
-                            className="flex w-full items-center gap-3 px-4 py-4 text-left transition btn-press-glass"
-                            style={{ color: 'var(--text-primary)' }}
-                            onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-card-hover)'}
-                            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                        >
-                            <BarChart2 className="text-blue-500" size={20} />
-                            <div>
-                                <p className="text-sm font-bold">{t('statistics.title')}</p>
-                                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{t('statistics.desc')}</p>
-                            </div>
-                        </button>
-
-                        <button
-                            onClick={() => setIsDisclaimerOpen(true)}
-                            className="flex w-full items-center gap-3 px-4 py-4 text-left transition btn-press-glass"
-                            style={{ color: 'var(--text-primary)' }}
-                            onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-card-hover)'}
-                            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                        >
-                            <AlertTriangle className="text-amber-500" size={20} />
-                            <div>
-                                <p className="text-sm font-bold">{t('drawer.disclaimer')}</p>
-                                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{t('drawer.disclaimer_desc')}</p>
-                            </div>
-                        </button>
-                    </div>
-                </section>
-
-                <div className="pb-4 pt-2 text-center">
-                    <p className="text-xs font-medium" style={{ color: 'var(--text-tertiary)' }}>{APP_VERSION}</p>
+                <div className="pb-4 pt-1 text-center">
+                    <p className="text-xs font-medium" style={{ color: 'var(--md-on-surface-variant)' }}>{APP_VERSION}</p>
                 </div>
             </div>
+
+            {/* Language Selector Modal */}
+            <Modal
+                isOpen={isLangModalOpen}
+                onClose={() => setIsLangModalOpen(false)}
+                title={isZh ? '语言设置' : t('drawer.lang')}
+            >
+                <div className="rounded-[24px] p-3 space-y-2 my-1" style={{ background: 'var(--md-surface-container-low)' }}>
+                    {languageOptions.map(opt => {
+                        const active = lang === opt.value;
+                        return (
+                            <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => {
+                                    setLang(opt.value as Lang);
+                                    setIsLangModalOpen(false);
+                                }}
+                                className="w-full px-4 py-3 rounded-[18px] flex items-center justify-between gap-3 transition active:scale-[0.99]"
+                                style={{
+                                    background: active ? 'var(--md-primary-container)' : 'var(--md-surface-container-lowest)',
+                                    color: active ? 'var(--md-on-primary-container)' : 'var(--md-on-surface)',
+                                }}
+                            >
+                                <span className="flex items-center gap-3 text-sm font-bold">
+                                    {opt.icon}
+                                    <span>{opt.label}</span>
+                                </span>
+                                {active && <span className="text-xs font-bold">✓</span>}
+                            </button>
+                        );
+                    })}
+                </div>
+            </Modal>
+
+            {/* Default Weight Editor Modal */}
+            <Modal
+                isOpen={isWeightModalOpen}
+                onClose={() => setIsWeightModalOpen(false)}
+                title={isZh ? '设置当前体重' : 'Set Current Weight'}
+                footer={
+                    <div className="flex justify-end gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setIsWeightModalOpen(false)}
+                            className="px-5 h-10 rounded-full text-xs font-bold"
+                            style={{ background: 'var(--md-surface-container-high)', color: 'var(--md-on-surface-variant)' }}
+                        >
+                            {t('btn.cancel') || '取消'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleSaveWeight}
+                            className="px-5 h-10 rounded-full text-xs font-bold"
+                            style={{ background: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
+                        >
+                            {t('btn.save') || '保存'}
+                        </button>
+                    </div>
+                }
+            >
+                <div className="space-y-3 py-2">
+                    <p className="text-xs leading-relaxed" style={{ color: 'var(--md-on-surface-variant)' }}>
+                        {isZh ? '用于新增用药与快捷记药时的默认体重参数（单位：kg）。' : 'Default body weight (kg) used when logging new doses and quick doses.'}
+                    </p>
+                    <div className="flex items-center gap-2">
+                        <input
+                            type="number"
+                            inputMode="decimal"
+                            min="20"
+                            max="250"
+                            step="0.1"
+                            value={weightDraft}
+                            onChange={e => setWeightDraft(e.target.value)}
+                            className="flex-1 px-4 py-3 rounded-2xl text-base font-bold font-mono border focus:outline-none"
+                            style={{
+                                background: 'var(--md-surface-container-lowest)',
+                                borderColor: 'var(--md-outline-variant)',
+                                color: 'var(--md-on-surface)',
+                            }}
+                        />
+                        <span className="text-sm font-bold px-2" style={{ color: 'var(--md-on-surface-variant)' }}>kg</span>
+                    </div>
+                </div>
+            </Modal>
+
+            {/* Custom Gel Formula Manager Modal */}
+            <Modal
+                isOpen={isGelModalOpen}
+                onClose={() => setIsGelModalOpen(false)}
+                title={isZh ? '自定义凝胶配方' : (t('settings.group.gels') || 'Custom Gels')}
+            >
+                <div className="py-1">
+                    <CustomGelManager />
+                </div>
+            </Modal>
 
             <ImportModal
                 isOpen={isImportModalOpen}

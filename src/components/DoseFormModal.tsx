@@ -132,9 +132,18 @@ export interface DoseFormModalProps {
     eventToEdit?: DoseEvent | null;
     onSave: (event: DoseEvent) => void;
     onDelete?: (id: string) => void;
+    /** When true, configures a reusable Quick Dose preset instead of a dated historical event. */
+    presetMode?: boolean;
+    presetIntervalHours?: number;
+    onPresetIntervalChange?: (hours: number | undefined) => void;
 }
 
-const DoseFormModal: React.FC<DoseFormModalProps> = ({ isOpen, onClose, eventToEdit, onSave, onDelete }) => {
+const INTERVAL_PRESET_HOURS = [12, 24, 48, 72, 120, 168] as const;
+
+const DoseFormModal: React.FC<DoseFormModalProps> = ({
+    isOpen, onClose, eventToEdit, onSave, onDelete,
+    presetMode = false, presetIntervalHours, onPresetIntervalChange,
+}) => {
     const { t, lang } = useTranslation();
     const { showDialog } = useDialog();
     const { events: allEvents, gelProducts } = useAppData();
@@ -855,7 +864,11 @@ const DoseFormModal: React.FC<DoseFormModalProps> = ({ isOpen, onClose, eventToE
                 <div className="px-3 py-2 sm:p-6 md:p-8 border-b flex justify-between items-center shrink-0"
                     style={{ borderColor: 'var(--border-secondary)', background: 'var(--bg-card-hover)' }}>
                     <h3 id="dose-modal-title" className="text-base sm:text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        {eventToEdit ? t('modal.dose.edit_title') : t('modal.dose.add_title')}
+                        {presetMode
+                            ? (eventToEdit
+                                ? (lang === 'zh' || lang === 'zh-TW' ? '编辑快捷药物' : 'Edit Quick Dose')
+                                : (lang === 'zh' || lang === 'zh-TW' ? '新增快捷药物' : 'Add Quick Dose'))
+                            : (eventToEdit ? t('modal.dose.edit_title') : t('modal.dose.add_title'))}
                     </h3>
                     <button onClick={onClose} aria-label={t('btn.close')} className="relative p-1.5 sm:p-2 rounded-full transition after:absolute after:-inset-2 after:content-['']"
                         style={{ background: 'var(--bg-card)', color: 'var(--text-secondary)' }}>
@@ -866,7 +879,67 @@ const DoseFormModal: React.FC<DoseFormModalProps> = ({ isOpen, onClose, eventToE
                 <div className="p-4 sm:p-6 space-y-3 sm:space-y-6 flex-1 overflow-y-auto">
                     {/* Basic information flows by each field's intrinsic width. */}
                     <div className="flex flex-wrap items-start gap-x-4 gap-y-3 sm:gap-y-6">
-                        {/* Time */}
+                        {presetMode ? (
+                            <div className="w-full space-y-2">
+                                <label className="block text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--text-tertiary)' }}>
+                                    {lang === 'zh' || lang === 'zh-TW' ? '计划用药周期（选填）' : 'Dosing Interval (Optional)'}
+                                </label>
+                                <div className="flex flex-wrap gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => onPresetIntervalChange?.(undefined)}
+                                        className="px-3 py-1.5 rounded-full text-xs font-bold transition"
+                                        style={!presetIntervalHours
+                                            ? { background: 'var(--md-primary)', color: 'var(--md-on-primary)' }
+                                            : { background: 'var(--md-surface-container-high)', color: 'var(--md-on-surface-variant)' }}
+                                    >
+                                        {lang === 'zh' || lang === 'zh-TW' ? '不设周期' : 'None'}
+                                    </button>
+                                    {INTERVAL_PRESET_HOURS.map(hrs => {
+                                        const selected = presetIntervalHours === hrs;
+                                        const lbl = hrs >= 48 && hrs % 24 === 0
+                                            ? (lang === 'zh' || lang === 'zh-TW' ? `每 ${hrs / 24} 天` : `Every ${hrs / 24}d`)
+                                            : (lang === 'zh' || lang === 'zh-TW' ? `每 ${hrs} 小时` : `Every ${hrs}h`);
+                                        return (
+                                            <button
+                                                key={hrs}
+                                                type="button"
+                                                onClick={() => onPresetIntervalChange?.(hrs)}
+                                                className="px-3 py-1.5 rounded-full text-xs font-bold transition"
+                                                style={selected
+                                                    ? { background: 'var(--md-primary)', color: 'var(--md-on-primary)' }
+                                                    : { background: 'var(--md-surface-container-high)', color: 'var(--md-on-surface-variant)' }}
+                                            >
+                                                {lbl}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                <div className="flex items-center gap-2 pt-1">
+                                    <span className="text-xs" style={{ color: 'var(--md-on-surface-variant)' }}>
+                                        {lang === 'zh' || lang === 'zh-TW' ? '自定义间隔(小时):' : 'Custom (hours):'}
+                                    </span>
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        step="1"
+                                        value={presetIntervalHours ?? ''}
+                                        onChange={e => {
+                                            const v = parseInt(e.target.value, 10);
+                                            onPresetIntervalChange?.(Number.isFinite(v) && v > 0 ? v : undefined);
+                                        }}
+                                        placeholder="24"
+                                        className="w-24 px-3 py-1 rounded-xl text-xs font-mono border focus:outline-none"
+                                        style={{
+                                            background: 'var(--md-surface-container-lowest)',
+                                            borderColor: 'var(--md-outline-variant)',
+                                            color: 'var(--md-on-surface)',
+                                        }}
+                                    />
+                                </div>
+                            </div>
+                        ) : (
+                        /* Time */
                         <div className="max-w-full flex-none space-y-2">
                             <label className="block text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--text-tertiary)' }}>{t('field.time')}</label>
                             <div className="flex max-w-full items-center gap-2 sm:gap-3">
@@ -889,6 +962,7 @@ const DoseFormModal: React.FC<DoseFormModalProps> = ({ isOpen, onClose, eventToE
                                 </button>
                             </div>
                         </div>
+                        )}
 
                         {/* Body weight */}
                         <div className="min-w-[120px] flex-[1_1_120px] space-y-2">
