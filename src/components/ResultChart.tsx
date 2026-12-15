@@ -790,7 +790,7 @@ const ResultChart = ({ sim, events, labResults = [], simCI, baselineE2PGmL, nowH
     );
 
     return (
-        <div className="rounded-[24px] relative overflow-hidden flex flex-col border"
+        <div className="w-full min-w-0 rounded-[24px] relative overflow-hidden flex flex-col border"
             style={{
                 background: 'var(--md-surface-container-lowest)',
                 borderColor: 'var(--md-outline-variant)',
@@ -849,8 +849,8 @@ const ResultChart = ({ sim, events, labResults = [], simCI, baselineE2PGmL, nowH
                 </div>
             </div>
 
-            <div className="h-[34vh] min-h-[210px] max-h-[420px] md:h-80 lg:h-96 w-full touch-none relative select-none px-3 pb-2">
-                <div className="w-full h-full rounded-2xl overflow-hidden border"
+            <div className="h-[34vh] min-h-[210px] max-h-[420px] md:h-80 lg:h-96 w-full min-w-0 touch-none relative select-none px-3 pb-2">
+                <div className="w-full min-w-0 h-full rounded-2xl overflow-hidden border"
                     style={{
                         background: 'color-mix(in srgb, var(--md-primary-container) 36%, var(--md-surface-container-lowest))',
                         borderColor: 'color-mix(in srgb, var(--md-primary) 18%, transparent)',

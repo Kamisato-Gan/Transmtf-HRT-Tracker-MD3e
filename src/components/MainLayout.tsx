@@ -252,12 +252,12 @@ const MainLayout: React.FC = () => {
             {/* ── Scrollable content ── */}
             <main
                 ref={mainScrollRef}
-                className="flex-1 overflow-y-auto overflow-x-hidden"
+                className="flex-1 min-w-0 w-full overflow-y-auto overflow-x-hidden"
                 style={{ background: 'var(--md-surface)', overscrollBehaviorX: 'none', touchAction: 'pan-y' }}
             >
                 <div
                     key={location.pathname}
-                    className="min-h-full max-w-full overflow-x-hidden"
+                    className="min-h-full w-full min-w-0 max-w-full overflow-x-hidden"
                     style={{ animation: 'fadeSlideIn 0.25s ease-out' }}
                 >
                     <Outlet context={{

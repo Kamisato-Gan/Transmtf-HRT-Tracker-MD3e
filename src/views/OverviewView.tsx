@@ -527,7 +527,7 @@ const OverviewView: React.FC<OverviewViewProps> = ({
 
   return (
     <>
-      <header className="relative overflow-x-hidden px-4 lg:px-8 pt-4 lg:pt-6 pb-3 space-y-3.5 max-w-5xl mx-auto">
+      <header className="relative w-full min-w-0 overflow-x-hidden px-4 lg:px-8 pt-4 lg:pt-6 pb-3 space-y-3.5 max-w-5xl mx-auto">
         {/* Top App Bar (Mobile & Portrait Windows < 1024px) */}
         <div className="flex lg:hidden items-center justify-between gap-2 px-0.5">
           <div>
@@ -555,10 +555,10 @@ const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
 
         {/* Desktop 2-column / Mobile stacked: Hero + Quick Dose */}
-        <div className="grid lg:grid-cols-5 gap-3.5 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-3.5 items-stretch min-w-0">
           {/* Hero E2 Concentration Card (MD3 Primary Container) */}
           <div
-            className="lg:col-span-3 rounded-[28px] p-5 flex flex-col justify-between gap-3"
+            className="min-w-0 w-full lg:col-span-3 rounded-[28px] p-5 flex flex-col justify-between gap-3"
             style={{
               background: 'var(--md-primary-container)',
               color: 'var(--md-on-primary-container)',
@@ -632,7 +632,7 @@ const OverviewView: React.FC<OverviewViewProps> = ({
 
           {/* Quick Dose Card (快速记药 — Multi-preset one-tap logging + separate 记药设置) */}
           <div
-            className="lg:col-span-2 rounded-[24px] p-4 flex flex-col justify-between gap-3.5"
+            className="min-w-0 w-full lg:col-span-2 rounded-[24px] p-4 flex flex-col justify-between gap-3.5"
             style={{ background: 'var(--md-surface-container-low)' }}
           >
             <div className="flex items-center justify-between gap-2">
@@ -749,7 +749,7 @@ const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </header>
 
-      <main className="w-full overflow-x-hidden px-4 lg:px-8 pb-6 max-w-5xl mx-auto"
+      <main className="w-full min-w-0 overflow-x-hidden px-4 lg:px-8 pb-6 max-w-5xl mx-auto"
         style={{ background: 'var(--md-surface)', overscrollBehaviorX: 'none' }}>
         <ResultChart
           sim={simulation}
